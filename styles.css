@@ -1,61 +1,205 @@
+/* My Agenda, styled after Apple Calendar (2026-11-25): a large bold title,
+   a segmented Week/Month control with a sliding thumb, hairline grid, red
+   today and now markers, soft tinted event blocks with round checkboxes,
+   frosted sticky headers, and short slide/fade motion that switches off
+   under "reduce motion". Colours come from the theme's own variables, so
+   it follows light and dark mode and the accent colour. */
+
 .dp-container {
+	--dp-red: var(--color-red);
+	--dp-hairline: color-mix(in srgb, var(--text-normal) 9%, transparent);
+	--dp-hairline-strong: color-mix(in srgb, var(--text-normal) 14%, transparent);
+	--dp-ease: cubic-bezier(0.32, 0.72, 0, 1);
+	--dp-tint: var(--interactive-accent);
 	display: flex;
 	flex-direction: column;
 	height: 100%;
-	padding: var(--size-4-2);
+	padding: var(--size-4-3) var(--size-4-3) 0;
+	font-family: var(--font-interface);
+	font-variant-numeric: tabular-nums;
+	-webkit-font-smoothing: antialiased;
 }
+
+/* ---------- Header ---------- */
 
 .dp-header {
 	display: flex;
 	flex-direction: column;
-	gap: var(--size-4-2);
-	border-bottom: var(--border-base);
-	padding-bottom: var(--size-4-2);
-	margin-bottom: var(--size-4-2);
+	gap: var(--size-4-3);
+	padding-bottom: var(--size-4-3);
 }
 
-.dp-mode-switch {
+.dp-title-row {
 	display: flex;
-	gap: var(--size-2-1);
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--size-4-2);
 }
 
-.dp-mode-btn {
-	flex: 1;
-	font-size: var(--font-ui-smaller);
-	padding: var(--size-2-1) 0;
+.dp-date-label {
+	font-size: 22px;
+	line-height: 1.15;
+	letter-spacing: -0.02em;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	min-width: 0;
 }
 
-.dp-mode-btn-active {
-	color: var(--text-on-accent);
-	background-color: var(--interactive-accent);
+.dp-date-month {
+	font-weight: 700;
+	color: var(--text-normal);
+}
+
+.dp-date-year {
+	font-weight: 400;
+	color: var(--text-muted);
 }
 
 .dp-nav {
 	display: flex;
 	align-items: center;
-	justify-content: space-between;
-	gap: var(--size-2-1);
+	gap: 2px;
+	flex-shrink: 0;
 }
 
-.dp-nav-btn {
-	padding: 0 var(--size-4-2);
+.dp-container button.dp-nav-btn,
+.dp-container button.dp-today-btn {
+	height: 26px;
+	padding: 0 6px;
+	background: transparent;
+	box-shadow: none;
+	border: none;
+	border-radius: 7px;
+	color: var(--text-muted);
+	cursor: pointer;
+	transition: background-color 120ms ease, color 120ms ease;
 }
 
-.dp-date-label {
-	font-weight: var(--font-semibold);
+.dp-container button.dp-today-btn {
+	padding: 0 10px;
 	font-size: var(--font-ui-small);
-	white-space: nowrap;
+	font-weight: 500;
+	color: var(--text-normal);
+	background: var(--background-modifier-hover);
 }
 
-.dp-actions {
-	display: flex;
-	gap: var(--size-2-1);
+.dp-container button.dp-nav-btn:hover,
+.dp-container button.dp-today-btn:hover {
+	color: var(--text-normal);
+	background: var(--background-modifier-active-hover, var(--background-modifier-hover));
 }
+
+.dp-container button.dp-today-btn:disabled {
+	color: var(--text-faint);
+	background: transparent;
+	cursor: default;
+}
+
+.dp-nav-btn svg {
+	width: 18px;
+	height: 18px;
+}
+
+/* Segmented control: two equal buttons over a sliding thumb. */
+.dp-mode-switch {
+	position: relative;
+	display: grid;
+	grid-template-columns: 1fr 1fr;
+	padding: 2px;
+	border-radius: 9px;
+	background: var(--background-modifier-hover);
+}
+
+.dp-mode-thumb {
+	position: absolute;
+	top: 2px;
+	bottom: 2px;
+	left: 2px;
+	width: calc(50% - 2px);
+	border-radius: 7px;
+	background: var(--background-primary);
+	box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12), 0 0 0 0.5px rgba(0, 0, 0, 0.06);
+	transition: transform 260ms var(--dp-ease);
+}
+
+.dp-mode-switch.dp-mode-month .dp-mode-thumb {
+	transform: translateX(100%);
+}
+
+.theme-dark .dp-mode-thumb {
+	background: var(--background-modifier-border-hover, var(--background-secondary-alt));
+}
+
+.dp-container button.dp-mode-btn {
+	position: relative;
+	z-index: 1;
+	height: 26px;
+	padding: 0;
+	background: transparent;
+	box-shadow: none;
+	border: none;
+	font-size: var(--font-ui-small);
+	font-weight: 500;
+	color: var(--text-muted);
+	cursor: pointer;
+	transition: color 160ms ease;
+}
+
+.dp-container button.dp-mode-btn.dp-mode-btn-active {
+	color: var(--text-normal);
+	font-weight: 600;
+	background: transparent;
+}
+
+/* ---------- Body + motion ---------- */
 
 .dp-body {
 	flex: 1;
 	overflow: auto;
 	position: relative;
+	margin: 0 calc(-1 * var(--size-4-3));
+	padding: 0 var(--size-4-3);
+}
+
+.dp-slide-forward > * {
+	animation: dp-in-forward 280ms var(--dp-ease);
+}
+
+.dp-slide-back > * {
+	animation: dp-in-back 280ms var(--dp-ease);
+}
+
+@keyframes dp-in-forward {
+	from { opacity: 0; transform: translateX(14px); }
+	to { opacity: 1; transform: none; }
+}
+
+@keyframes dp-in-back {
+	from { opacity: 0; transform: translateX(-14px); }
+	to { opacity: 1; transform: none; }
+}
+
+/* Sticky elements must not be transformed while animating, or they stop
+   sticking for the length of the animation. */
+.dp-slide-forward > .dp-week-headers,
+.dp-slide-back > .dp-week-headers {
+	animation-name: dp-fade;
+}
+
+@keyframes dp-fade {
+	from { opacity: 0; }
+	to { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.dp-slide-forward > *,
+	.dp-slide-back > *,
+	.dp-mode-thumb,
+	.dp-task {
+		animation: none !important;
+		transition: none !important;
+	}
 }
 
 .dp-empty {
@@ -68,20 +212,18 @@
 	align-items: flex-start;
 }
 
+/* ---------- Time grid ---------- */
+
 .dp-hour-line {
 	position: absolute;
 	left: 0;
 	right: 0;
-	border-bottom: var(--border-base);
+	border-bottom: 1px solid var(--dp-hairline);
 	pointer-events: none;
 }
 
 .dp-half-hour-line {
-	position: absolute;
-	left: 0;
-	right: 0;
-	border-bottom: 1px dashed var(--background-modifier-border);
-	pointer-events: none;
+	display: none;
 }
 
 .dp-hour-label {
@@ -90,80 +232,161 @@
 	top: -7px;
 	width: 38px;
 	text-align: right;
-	font-size: var(--font-ui-smaller);
-	font-weight: var(--font-semibold);
-	color: var(--text-muted);
+	font-size: 10.5px;
+	font-weight: 500;
+	letter-spacing: 0.01em;
+	color: var(--text-faint);
 }
 
 .dp-hour-label-gutter {
 	left: 0;
-	right: 4px;
+	right: 6px;
 	width: auto;
 }
 
+/* Now: a red hairline with a dot on the left, like Calendar. */
 .dp-now-line {
 	position: absolute;
 	left: 0;
 	right: 0;
-	height: 2px;
-	background: var(--color-accent);
+	height: 0;
+	border-top: 1.5px solid var(--dp-red);
 	z-index: 3;
 	pointer-events: none;
 }
 
+.dp-now-dot {
+	position: absolute;
+	left: -4px;
+	top: -4.75px;
+	width: 8px;
+	height: 8px;
+	border-radius: 50%;
+	background: var(--dp-red);
+}
+
+/* ---------- Task blocks ---------- */
+
 .dp-task {
 	position: absolute;
-	left: 2px;
-	right: 2px;
-	background: var(--background-primary);
-	border: 1px solid var(--text-faint);
-	border-radius: var(--radius-s);
-	padding: var(--size-2-1) var(--size-4-1);
-	overflow: hidden;
-	cursor: grab;
+	left: 3px;
+	right: 3px;
 	display: flex;
 	align-items: flex-start;
-	gap: var(--size-4-1);
+	gap: 6px;
+	padding: 4px 6px 4px 9px;
+	overflow: hidden;
+	border-radius: 6px;
+	background: color-mix(in srgb, var(--dp-tint) 15%, var(--background-primary));
+	color: color-mix(in srgb, var(--dp-tint) 70%, var(--text-normal));
+	cursor: grab;
 	z-index: 2;
+	transition: box-shadow 160ms ease, transform 160ms var(--dp-ease), background-color 160ms ease, opacity 160ms ease;
+}
+
+/* The coloured bar down the left edge. */
+.dp-task::before {
+	content: '';
+	position: absolute;
+	left: 0;
+	top: 0;
+	bottom: 0;
+	width: 3px;
+	background: var(--dp-tint);
 }
 
 .dp-task:hover {
-	border-color: var(--color-accent);
+	background: color-mix(in srgb, var(--dp-tint) 22%, var(--background-primary));
 }
 
+.dp-task.dp-task-lifted,
 .dp-task:active {
 	cursor: grabbing;
+	z-index: 5;
+	transform: scale(1.015);
+	box-shadow: 0 6px 18px rgba(0, 0, 0, 0.16), 0 1px 3px rgba(0, 0, 0, 0.1);
 }
 
 .dp-task-checked {
-	color: var(--text-faint);
+	opacity: 0.55;
 }
 
-.dp-task-checked .dp-task-text,
-.dp-task-checked .dp-task-time {
-	color: var(--text-faint);
+.dp-task-checked::before {
+	background: var(--text-faint);
+}
+
+.dp-task-checked .dp-task-text {
+	text-decoration: line-through;
+	text-decoration-color: color-mix(in srgb, currentColor 60%, transparent);
 }
 
 .dp-task-label {
 	display: flex;
 	flex-direction: column;
+	gap: 1px;
 	min-width: 0;
 	flex: 1;
 }
 
 .dp-task-time {
-	font-size: var(--font-ui-smaller);
-	color: var(--text-muted);
+	font-size: 10.5px;
+	font-weight: 500;
+	opacity: 0.8;
 	white-space: nowrap;
 }
 
 .dp-task-text {
 	font-size: var(--font-ui-small);
-	font-weight: var(--font-semibold);
-	color: var(--text-muted);
+	font-weight: 600;
+	letter-spacing: -0.005em;
 	white-space: nowrap;
 	overflow: hidden;
 	text-overflow: ellipsis;
+}
+
+/* Round checkbox, as in Reminders. */
+.dp-task input[type='checkbox'] {
+	-webkit-appearance: none;
+	appearance: none;
+	flex: 0 0 auto;
+	width: 14px;
+	height: 14px;
+	margin: 1px 0 0;
+	padding: 0;
+	border-radius: 50%;
+	border: 1.5px solid color-mix(in srgb, var(--dp-tint) 75%, transparent);
+	background: transparent;
+	cursor: pointer;
+	position: relative;
+	transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.dp-task input[type='checkbox']:checked {
+	background: var(--dp-tint);
+	border-color: var(--dp-tint);
+}
+
+.dp-task input[type='checkbox']:checked::after {
+	content: '';
+	position: absolute;
+	left: 3.5px;
+	top: 1px;
+	width: 3px;
+	height: 6px;
+	border: solid var(--text-on-accent);
+	border-width: 0 1.5px 1.5px 0;
+	transform: rotate(45deg);
+	-webkit-mask-image: none;
+	background: none;
+}
+
+.dp-task-checked input[type='checkbox']:checked {
+	background: var(--text-faint);
+	border-color: var(--text-faint);
+}
+
+.dp-task input[type='checkbox']:focus-visible {
+	box-shadow: 0 0 0 2px color-mix(in srgb, var(--dp-tint) 40%, transparent);
 }
 
 .dp-resize-handle {
@@ -171,13 +394,14 @@
 	left: 0;
 	right: 0;
 	bottom: 0;
-	height: 6px;
+	height: 7px;
 	cursor: ns-resize;
 }
 
 .dp-task-compact {
-	padding: 1px var(--size-2-1);
-	gap: 2px;
+	padding: 2px 5px 2px 8px;
+	gap: 5px;
+	align-items: center;
 }
 
 .dp-task-compact .dp-task-text {
@@ -185,13 +409,22 @@
 }
 
 .dp-task-compact input[type='checkbox'] {
-	transform: scale(0.8);
+	width: 12px;
+	height: 12px;
+	margin: 0;
+}
+
+.dp-task-compact input[type='checkbox']:checked::after {
+	left: 2.75px;
+	top: 0.5px;
+	width: 2.5px;
+	height: 5.5px;
 }
 
 .dp-task-editing {
-	border-color: var(--color-accent);
 	cursor: text;
 	align-items: center;
+	box-shadow: 0 0 0 1.5px var(--dp-tint), 0 4px 12px rgba(0, 0, 0, 0.1);
 }
 
 .dp-task-input {
@@ -201,17 +434,17 @@
 	background: transparent;
 	padding: 0;
 	font-size: var(--font-ui-smaller);
-	font-weight: var(--font-semibold);
+	font-weight: 600;
 	color: var(--text-normal);
 	box-shadow: none;
 }
 
-.dp-task-input:focus {
+.dp-container .dp-task-input:focus {
 	border: none;
 	box-shadow: none;
 }
 
-/* Week mode */
+/* ---------- Week mode ---------- */
 
 .dp-week-headers {
 	position: sticky;
@@ -220,58 +453,79 @@
 	display: flex;
 	width: max-content;
 	min-width: 100%;
-	background-color: var(--background-primary);
-	border-bottom: var(--border-base);
-	padding-bottom: var(--size-2-1);
+	padding: var(--size-2-2) 0 var(--size-2-3);
+	background: color-mix(in srgb, var(--background-primary) 82%, transparent);
+	-webkit-backdrop-filter: saturate(180%) blur(18px);
+	backdrop-filter: saturate(180%) blur(18px);
+	border-bottom: 1px solid var(--dp-hairline-strong);
 }
 
 .dp-week-gutter {
-	flex: 0 0 34px;
+	flex: 0 0 38px;
 	position: sticky;
 	left: 0;
 	z-index: 3;
 	background-color: var(--background-primary);
 }
 
+.dp-week-headers .dp-week-gutter {
+	background: transparent;
+}
+
 .dp-week-header-cell {
 	flex: 0 0 270px;
 	min-width: 270px;
 	display: flex;
-	flex-direction: column;
-	align-items: center;
-	gap: 2px;
-	padding: var(--size-2-1) 0;
-	border-radius: var(--radius-s);
-}
-
-.dp-week-header-cell-today .dp-week-header-date {
-	color: var(--text-on-accent);
-	background-color: var(--interactive-accent);
-	border-radius: 50%;
+	align-items: baseline;
+	justify-content: center;
+	gap: 6px;
+	padding: 2px 0;
 }
 
 .dp-week-header-day {
 	font-size: var(--font-ui-smaller);
+	font-weight: 500;
+	text-transform: uppercase;
+	letter-spacing: 0.04em;
 	color: var(--text-muted);
 }
 
 .dp-week-header-date {
-	font-size: var(--font-ui-small);
-	font-weight: var(--font-semibold);
-	width: 20px;
-	height: 20px;
-	display: flex;
+	display: inline-flex;
 	align-items: center;
 	justify-content: center;
+	min-width: 26px;
+	height: 26px;
+	padding: 0 4px;
+	border-radius: 13px;
+	font-size: 17px;
+	font-weight: 600;
+	letter-spacing: -0.01em;
+	color: var(--text-normal);
+}
+
+.dp-week-header-cell-past .dp-week-header-day,
+.dp-week-header-cell-past .dp-week-header-date {
+	color: var(--text-faint);
+}
+
+.dp-week-header-cell-today .dp-week-header-day {
+	color: var(--dp-red);
+}
+
+.dp-week-header-cell-today .dp-week-header-date {
+	color: #fff;
+	background: var(--dp-red);
 }
 
 .dp-week-badge {
-	font-size: var(--font-ui-smaller);
+	font-size: 10.5px;
+	font-weight: 500;
 	color: var(--text-faint);
 }
 
 .dp-week-row {
-	margin-top: 12px;
+	margin-top: 10px;
 	position: relative;
 	display: flex;
 	width: max-content;
@@ -282,64 +536,351 @@
 	position: relative;
 	flex: 0 0 270px;
 	min-width: 270px;
-	border-left: 1px solid var(--background-modifier-border);
+	border-left: 1px solid var(--dp-hairline);
 }
 
 .dp-week-col-creatable {
-	cursor: crosshair;
+	cursor: cell;
 }
 
-/* Month mode */
+.dp-week-col-creatable:hover {
+	background: color-mix(in srgb, var(--text-normal) 1.5%, transparent);
+}
+
+/* ---------- Month mode ---------- */
 
 .dp-month-weekdays {
 	display: grid;
 	grid-template-columns: repeat(7, 1fr);
-	margin-bottom: var(--size-2-1);
+	padding-bottom: var(--size-2-3);
+	border-bottom: 1px solid var(--dp-hairline-strong);
 }
 
 .dp-month-weekday {
-	text-align: center;
-	font-size: var(--font-ui-smaller);
+	text-align: right;
+	padding-right: 8px;
+	font-size: 10.5px;
+	font-weight: 500;
+	text-transform: uppercase;
+	letter-spacing: 0.04em;
 	color: var(--text-muted);
-	font-weight: var(--font-semibold);
 }
 
 .dp-month-grid {
 	display: grid;
 	grid-template-columns: repeat(7, 1fr);
-	gap: 2px;
 }
 
 .dp-month-cell {
-	min-height: 48px;
-	padding: var(--size-2-1);
-	border: 1px solid var(--background-modifier-border);
-	border-radius: var(--radius-s);
+	min-height: 64px;
+	padding: 5px 5px 6px;
+	border-bottom: 1px solid var(--dp-hairline);
+	border-left: 1px solid var(--dp-hairline);
 	cursor: pointer;
 	display: flex;
 	flex-direction: column;
-	gap: 2px;
+	align-items: flex-end;
+	gap: 6px;
+	transition: background-color 120ms ease;
+}
+
+.dp-month-cell:nth-child(7n + 1) {
+	border-left: none;
 }
 
 .dp-month-cell:hover {
-	border-color: var(--color-accent);
+	background: var(--background-modifier-hover);
 }
 
-.dp-month-cell-muted {
-	opacity: 0.4;
+.dp-month-cell:active {
+	background: var(--background-modifier-active-hover, var(--background-modifier-hover));
 }
 
-.dp-month-cell-today {
-	border-color: var(--color-accent);
-	border-width: 2px;
+.dp-month-cell-weekend {
+	background: color-mix(in srgb, var(--text-normal) 2%, transparent);
 }
 
-.dp-month-daynum {
-	font-size: var(--font-ui-small);
-	font-weight: var(--font-semibold);
+.dp-month-daynum span {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	min-width: 22px;
+	height: 22px;
+	padding: 0 3px;
+	border-radius: 11px;
+	font-size: 13px;
+	font-weight: 500;
+	color: var(--text-normal);
 }
 
-.dp-month-badge {
+.dp-month-cell-muted .dp-month-daynum span {
+	color: var(--text-faint);
+}
+
+.dp-month-cell-muted .dp-month-dots {
+	opacity: 0.5;
+}
+
+/* The day the checklist is showing, when it isn't today. */
+.dp-month-cell-selected:not(.dp-month-cell-today) .dp-month-daynum span {
+	font-weight: 600;
+	background: color-mix(in srgb, var(--text-normal) 16%, transparent);
+}
+
+.dp-month-cell-today .dp-month-daynum span {
+	color: #fff;
+	font-weight: 600;
+	background: var(--dp-red);
+}
+
+.dp-month-dots {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: flex-end;
+	align-items: center;
+	gap: 3px;
+	padding-right: 3px;
+}
+
+.dp-dot {
+	width: 6px;
+	height: 6px;
+	border-radius: 50%;
+	border: 1.25px solid var(--dp-tint);
+}
+
+.dp-dot-done {
+	background: var(--dp-tint);
+}
+
+.dp-dot-more {
+	font-size: 10px;
+	font-weight: 500;
+	color: var(--text-faint);
+	line-height: 1;
+}
+
+/* ---------- Daily checklist ----------
+   Under the calendar, grouped like a Reminders list. In Month view the
+   calendar takes only the height it needs, so the list sits right under
+   it; in Week view the timeline fills the pane and the list keeps to the
+   bottom, scrolling on its own. */
+
+.dp-container.dp-is-month .dp-body {
+	flex: 0 1 auto;
+}
+
+.dp-checklist {
+	flex: 0 0 auto;
+	max-height: 40%;
+	overflow-y: auto;
+	margin: 0 calc(-1 * var(--size-4-3));
+	padding: var(--size-4-3) var(--size-4-3) var(--size-4-4);
+}
+
+/* The checklist lives under the month grid only. */
+.dp-container:not(.dp-is-month) .dp-checklist {
+	display: none;
+}
+
+.dp-container.dp-is-month .dp-checklist {
+	flex: 1 1 auto;
+	max-height: none;
+	min-height: 120px;
+	padding-top: var(--size-4-4);
+}
+
+.dp-cl-head {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	padding: 0 4px 8px;
+}
+
+.dp-cl-title {
+	font-size: var(--font-ui-medium);
+	font-weight: 700;
+	color: var(--text-normal);
+}
+
+.dp-cl-date {
+	margin-left: 8px;
 	font-size: var(--font-ui-smaller);
+	font-weight: 500;
+	color: var(--text-muted);
+}
+
+.dp-cl-future .dp-cl-check {
+	opacity: 0.35;
+	cursor: default;
+}
+
+.dp-cl-count {
+	font-size: var(--font-ui-smaller);
+	color: var(--text-muted);
+	transition: color 200ms;
+}
+
+.dp-cl-count.dp-cl-count-done {
+	color: var(--dp-tint);
+	font-weight: 600;
+}
+
+.dp-cl-list {
+	border-radius: 12px;
+	background: var(--background-secondary);
+	overflow: hidden;
+}
+
+.dp-cl-row {
+	position: relative;
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	min-height: 42px;
+	padding: 0 8px 0 12px;
+	transition: opacity 180ms var(--dp-ease), transform 180ms var(--dp-ease);
+}
+
+/* hairlines inset past the check, as in iOS lists */
+.dp-cl-row + .dp-cl-row::before {
+	content: '';
+	position: absolute;
+	top: 0;
+	left: 42px;
+	right: 0;
+	border-top: 1px solid var(--dp-hairline);
+}
+
+.dp-cl-row.dp-cl-leaving {
+	opacity: 0;
+	transform: translateX(-10px);
+}
+
+.dp-container button.dp-cl-check {
+	flex: none;
+	display: grid;
+	place-items: center;
+	width: 20px;
+	height: 20px;
+	padding: 0;
+	border-radius: 50%;
+	border: 1.5px solid var(--text-faint);
+	background: transparent;
+	box-shadow: none;
+	cursor: pointer;
+	transition: background-color 160ms, border-color 160ms, transform 220ms var(--dp-ease);
+}
+
+.dp-container button.dp-cl-check:active {
+	transform: scale(0.86);
+}
+
+.dp-cl-check svg {
+	width: 12px;
+	height: 12px;
+	stroke-width: 3.5;
+	color: var(--text-on-accent);
+	opacity: 0;
+	transform: scale(0.4);
+	transition: opacity 160ms, transform 260ms var(--dp-ease);
+}
+
+.dp-cl-done .dp-cl-check {
+	background: var(--dp-tint);
+	border-color: var(--dp-tint);
+}
+
+.dp-cl-done .dp-cl-check svg {
+	opacity: 1;
+	transform: none;
+}
+
+.dp-cl-text {
+	flex: 1;
+	min-width: 0;
+	padding: 10px 0;
+	font-size: var(--font-ui-medium);
+	color: var(--text-normal);
+	overflow-wrap: anywhere;
+	transition: color 200ms;
+}
+
+.dp-cl-done .dp-cl-text {
+	color: var(--text-faint);
+	text-decoration: line-through;
+	text-decoration-color: color-mix(in srgb, var(--text-faint) 60%, transparent);
+}
+
+.dp-container button.dp-cl-remove {
+	flex: none;
+	display: grid;
+	place-items: center;
+	width: 24px;
+	height: 24px;
+	padding: 0;
+	border: none;
+	border-radius: 50%;
+	background: transparent;
+	box-shadow: none;
+	color: var(--text-faint);
+	opacity: 0;
+	cursor: pointer;
+	transition: opacity 140ms, background-color 140ms, color 140ms;
+}
+
+.dp-cl-row:hover button.dp-cl-remove,
+.dp-container button.dp-cl-remove:focus-visible {
+	opacity: 1;
+}
+
+.dp-container button.dp-cl-remove:hover {
+	color: var(--dp-red);
+	background: var(--background-modifier-hover);
+}
+
+.is-mobile .dp-container button.dp-cl-remove {
+	opacity: 0.7;
+}
+
+.dp-cl-remove svg {
+	width: 14px;
+	height: 14px;
+}
+
+.dp-cl-plus {
+	flex: none;
+	display: grid;
+	place-items: center;
+	width: 20px;
+	height: 20px;
+	color: var(--dp-tint);
+}
+
+.dp-cl-plus svg {
+	width: 18px;
+	height: 18px;
+	stroke-width: 2.5;
+}
+
+.dp-container input.dp-cl-input {
+	flex: 1;
+	min-width: 0;
+	height: auto;
+	padding: 10px 0;
+	border: none;
+	border-radius: 0;
+	background: transparent;
+	box-shadow: none;
+	font-size: var(--font-ui-medium);
+	color: var(--text-normal);
+}
+
+.dp-container input.dp-cl-input:focus {
+	box-shadow: none;
+	border: none;
+}
+
+.dp-cl-add .dp-cl-input::placeholder {
 	color: var(--text-faint);
 }

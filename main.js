@@ -33,7 +33,9 @@ var DEFAULT_SETTINGS = {
   startHour: 6,
   endHour: 24,
   snapMinutes: 10,
-  defaultDurationMinutes: 30
+  defaultDurationMinutes: 30,
+  checklist: [],
+  checklistLog: {}
 };
 function timeToMinutes(t) {
   const [h, m] = t.split(":").map(Number);
@@ -159,6 +161,9 @@ var AgendaView = class extends import_obsidian.ItemView {
     super(leaf);
     this.viewMode = "week";
     this.targetDate = (0, import_obsidian.moment)().startOf("day");
+    // The day the checklist shows: today, or a day picked in the month grid.
+    this.checklistDay = (0, import_obsidian.moment)().startOf("day");
+    this.lastToday = (0, import_obsidian.moment)().format("YYYY-MM-DD");
     this.refreshTimer = null;
     this.nowTimer = null;
     this.nowLines = [];
@@ -179,34 +184,41 @@ var AgendaView = class extends import_obsidian.ItemView {
     const container = this.containerEl.children[1];
     container.empty();
     container.addClass("dp-container");
+    this.rootEl = container;
     this.headerEl = container.createDiv({ cls: "dp-header" });
+    const titleRow = this.headerEl.createDiv({ cls: "dp-title-row" });
+    this.dateLabelEl = titleRow.createDiv({ cls: "dp-date-label" });
+    const nav = titleRow.createDiv({ cls: "dp-nav" });
+    const prevBtn = nav.createEl("button", { cls: "dp-nav-btn", attr: { "aria-label": "Previous" } });
+    (0, import_obsidian.setIcon)(prevBtn, "chevron-left");
+    prevBtn.addEventListener("click", () => {
+      this.targetDate = this.targetDate.clone().subtract(1, this.viewMode);
+      this.render("back");
+    });
+    this.todayBtn = nav.createEl("button", { cls: "dp-today-btn", text: "Today" });
+    this.todayBtn.addEventListener("click", () => {
+      const before = this.targetDate;
+      this.targetDate = (0, import_obsidian.moment)().startOf("day");
+      this.checklistDay = (0, import_obsidian.moment)().startOf("day");
+      this.render(this.targetDate.isBefore(before) ? "back" : "forward");
+      this.renderChecklist();
+    });
+    const nextBtn = nav.createEl("button", { cls: "dp-nav-btn", attr: { "aria-label": "Next" } });
+    (0, import_obsidian.setIcon)(nextBtn, "chevron-right");
+    nextBtn.addEventListener("click", () => {
+      this.targetDate = this.targetDate.clone().add(1, this.viewMode);
+      this.render("forward");
+    });
     this.modeSwitchEl = this.headerEl.createDiv({ cls: "dp-mode-switch" });
+    this.modeSwitchEl.createDiv({ cls: "dp-mode-thumb" });
     this.weekModeBtn = this.modeSwitchEl.createEl("button", { cls: "dp-mode-btn", text: "Week" });
     this.monthModeBtn = this.modeSwitchEl.createEl("button", { cls: "dp-mode-btn", text: "Month" });
     this.weekModeBtn.addEventListener("click", () => this.setMode("week"));
     this.monthModeBtn.addEventListener("click", () => this.setMode("month"));
-    const nav = this.headerEl.createDiv({ cls: "dp-nav" });
-    const prevBtn = nav.createEl("button", { cls: "dp-nav-btn", text: "\u2039" });
-    prevBtn.addEventListener("click", () => {
-      this.targetDate = this.targetDate.clone().subtract(1, this.viewMode);
-      this.render();
-    });
-    this.dateLabelEl = nav.createSpan({ cls: "dp-date-label" });
-    const nextBtn = nav.createEl("button", { cls: "dp-nav-btn", text: "\u203A" });
-    nextBtn.addEventListener("click", () => {
-      this.targetDate = this.targetDate.clone().add(1, this.viewMode);
-      this.render();
-    });
-    const actions = this.headerEl.createDiv({ cls: "dp-actions" });
-    this.todayBtn = actions.createEl("button", { text: "Today" });
-    this.todayBtn.addEventListener("click", () => {
-      this.targetDate = (0, import_obsidian.moment)().startOf("day");
-      this.render();
-    });
-    const refreshBtn = actions.createEl("button", { text: "\u27F3" });
-    refreshBtn.addEventListener("click", () => this.render());
     this.bodyEl = container.createDiv({ cls: "dp-body" });
+    this.checklistEl = container.createDiv({ cls: "dp-checklist" });
     this.render();
+    this.renderChecklist();
     const scheduleRefresh = () => {
       if (this.editingInline)
         return;
@@ -218,7 +230,18 @@ var AgendaView = class extends import_obsidian.ItemView {
     this.registerEvent(this.app.vault.on("rename", () => scheduleRefresh()));
     this.registerEvent(this.app.vault.on("delete", () => scheduleRefresh()));
     this.registerEvent(this.app.vault.on("create", () => scheduleRefresh()));
-    this.nowTimer = window.setInterval(() => this.refreshNowLines(), 6e4);
+    this.nowTimer = window.setInterval(() => {
+      this.refreshNowLines();
+      const today = (0, import_obsidian.moment)().format("YYYY-MM-DD");
+      if (today !== this.lastToday) {
+        if (this.checklistDay.format("YYYY-MM-DD") === this.lastToday)
+          this.checklistDay = (0, import_obsidian.moment)().startOf("day");
+        this.lastToday = today;
+        this.renderChecklist();
+        if (this.viewMode === "month")
+          this.render();
+      }
+    }, 6e4);
   }
   async onClose() {
     if (this.refreshTimer)
@@ -227,33 +250,52 @@ var AgendaView = class extends import_obsidian.ItemView {
       window.clearInterval(this.nowTimer);
   }
   setMode(mode) {
+    if (mode === this.viewMode)
+      return;
     this.viewMode = mode;
-    this.render();
+    this.render(mode === "month" ? "back" : "forward");
   }
   goToWeek(date) {
     this.targetDate = date.clone().startOf("day");
     this.viewMode = "week";
-    this.render();
+    this.render("forward");
   }
   updateHeader() {
     this.weekModeBtn.toggleClass("dp-mode-btn-active", this.viewMode === "week");
     this.monthModeBtn.toggleClass("dp-mode-btn-active", this.viewMode === "month");
+    this.modeSwitchEl.toggleClass("dp-mode-month", this.viewMode === "month");
+    this.rootEl.toggleClass("dp-is-month", this.viewMode === "month");
     const now = (0, import_obsidian.moment)();
+    this.dateLabelEl.empty();
+    const title = (bold, light) => {
+      this.dateLabelEl.createSpan({ cls: "dp-date-month", text: bold });
+      this.dateLabelEl.createSpan({ cls: "dp-date-year", text: ` ${light}` });
+    };
     if (this.viewMode === "week") {
       const start = this.targetDate.clone().startOf("isoWeek");
       const end = start.clone().add(6, "days");
-      this.dateLabelEl.setText(`${start.format("MMM D")} \u2013 ${end.format("MMM D")}`);
+      if (start.isSame(end, "month"))
+        title(start.format("MMMM"), start.format("YYYY"));
+      else
+        title(`${start.format("MMM")} \u2013 ${end.format("MMM")}`, end.format("YYYY"));
       this.todayBtn.disabled = now.isBetween(start, end, "day", "[]");
     } else {
-      this.dateLabelEl.setText(this.targetDate.format("MMMM YYYY"));
+      title(this.targetDate.format("MMMM"), this.targetDate.format("YYYY"));
       this.todayBtn.disabled = now.isSame(this.targetDate, "month");
     }
   }
-  async render() {
+  // direction: which way the content slides in after the arrows or Today
+  // (none for a plain refresh, so live updates never twitch).
+  async render(direction = "none") {
     const token = ++this.renderToken;
     this.bodyEl.empty();
     this.nowLines = [];
     this.updateHeader();
+    this.bodyEl.removeClass("dp-slide-back", "dp-slide-forward");
+    if (direction !== "none") {
+      void this.bodyEl.offsetWidth;
+      this.bodyEl.addClass(direction === "back" ? "dp-slide-back" : "dp-slide-forward");
+    }
     if (this.viewMode === "week")
       return this.renderWeekMode(token);
     return this.renderMonthMode(token);
@@ -275,6 +317,8 @@ var AgendaView = class extends import_obsidian.ItemView {
       const cell = headers.createDiv({ cls: "dp-week-header-cell" });
       if (d.isSame((0, import_obsidian.moment)(), "day"))
         cell.addClass("dp-week-header-cell-today");
+      if (d.isBefore((0, import_obsidian.moment)(), "day"))
+        cell.addClass("dp-week-header-cell-past");
       cell.createDiv({ cls: "dp-week-header-day", text: d.format("ddd") });
       cell.createDiv({ cls: "dp-week-header-date", text: d.format("D") });
       if (tasks.length > 0) {
@@ -329,13 +373,155 @@ var AgendaView = class extends import_obsidian.ItemView {
         cell.addClass("dp-month-cell-muted");
       if (d.isSame((0, import_obsidian.moment)(), "day"))
         cell.addClass("dp-month-cell-today");
-      cell.createDiv({ cls: "dp-month-daynum", text: d.format("D") });
+      if (d.day() === 0 || d.day() === 6)
+        cell.addClass("dp-month-cell-weekend");
+      cell.createDiv({ cls: "dp-month-daynum" }).createSpan({ text: d.format("D") });
       if (tasks.length > 0) {
-        const done = tasks.filter((t) => t.checked).length;
-        cell.createDiv({ cls: "dp-month-badge", text: `${done}/${tasks.length}` });
+        const dots = cell.createDiv({ cls: "dp-month-dots", attr: { "aria-label": `${tasks.filter((t) => t.checked).length} of ${tasks.length} done` } });
+        tasks.slice(0, 6).forEach((t) => dots.createSpan({ cls: t.checked ? "dp-dot dp-dot-done" : "dp-dot" }));
+        if (tasks.length > 6)
+          dots.createSpan({ cls: "dp-dot-more", text: `+${tasks.length - 6}` });
       }
-      cell.addEventListener("click", () => this.goToWeek(d));
+      if (d.isSame(this.checklistDay, "day"))
+        cell.addClass("dp-month-cell-selected");
+      cell.setAttr("title", "Click to show this day's checklist, click again to open the week");
+      cell.addEventListener("click", () => {
+        if (d.isSame(this.checklistDay, "day")) {
+          this.goToWeek(d);
+          return;
+        }
+        this.checklistDay = d.clone().startOf("day");
+        grid.querySelectorAll(".dp-month-cell-selected").forEach((c) => c.removeClass("dp-month-cell-selected"));
+        cell.addClass("dp-month-cell-selected");
+        this.renderChecklist();
+      });
     });
+  }
+  // ---------- Daily checklist (under the calendar) ----------
+  // Small things to do every day. The list is the same every day; the
+  // ticks belong to the day shown (today, or the day picked in the month
+  // grid), so past days keep theirs and a forgotten tick can be added
+  // later. Future days can't be ticked. Ticking and removing update the
+  // rows in place so the check can animate; adding and renaming redraw.
+  renderChecklist(focusAdd = false) {
+    const s = this.plugin.settings;
+    const day = this.checklistDay;
+    const key = day.format("YYYY-MM-DD");
+    const now = (0, import_obsidian.moment)();
+    const isFuture = day.isAfter(now, "day");
+    const doneIds = () => {
+      var _a;
+      return (_a = s.checklistLog[key]) != null ? _a : [];
+    };
+    const setDone = (ids) => {
+      if (ids.length)
+        s.checklistLog[key] = ids;
+      else
+        delete s.checklistLog[key];
+    };
+    const el = this.checklistEl;
+    el.empty();
+    el.toggleClass("dp-cl-future", isFuture);
+    const head = el.createDiv({ cls: "dp-cl-head" });
+    const titleWrap = head.createDiv({ cls: "dp-cl-title" });
+    titleWrap.createSpan({ text: "Daily" });
+    const dayName = day.isSame(now, "day") ? "Today" : day.isSame(now.clone().subtract(1, "day"), "day") ? "Yesterday" : day.isSame(now.clone().add(1, "day"), "day") ? "Tomorrow" : day.format(day.isSame(now, "year") ? "ddd D MMM" : "ddd D MMM YYYY");
+    titleWrap.createSpan({ cls: "dp-cl-date", text: dayName });
+    const count = head.createDiv({ cls: "dp-cl-count" });
+    const updateCount = () => {
+      const n = s.checklist.length;
+      const done = s.checklist.filter((i) => doneIds().includes(i.id)).length;
+      count.setText(n === 0 || isFuture ? "" : done === n ? "All done" : `${done} of ${n}`);
+      count.toggleClass("dp-cl-count-done", n > 0 && done === n);
+    };
+    updateCount();
+    const list = el.createDiv({ cls: "dp-cl-list" });
+    for (const item of s.checklist) {
+      const isDone = doneIds().includes(item.id);
+      const row = list.createDiv({ cls: isDone ? "dp-cl-row dp-cl-done" : "dp-cl-row" });
+      const check = row.createEl("button", { cls: "dp-cl-check", attr: { "aria-label": isDone ? "Untick" : "Tick" } });
+      if (isFuture)
+        check.disabled = true;
+      (0, import_obsidian.setIcon)(check, "check");
+      const text = row.createDiv({ cls: "dp-cl-text", text: item.text, attr: { title: "Double-click to rename" } });
+      const remove = row.createEl("button", { cls: "dp-cl-remove", attr: { "aria-label": "Remove" } });
+      (0, import_obsidian.setIcon)(remove, "x");
+      check.addEventListener("click", async () => {
+        if (isFuture)
+          return;
+        const nowDone = !doneIds().includes(item.id);
+        setDone(nowDone ? [...doneIds(), item.id] : doneIds().filter((id) => id !== item.id));
+        row.toggleClass("dp-cl-done", nowDone);
+        check.setAttr("aria-label", nowDone ? "Untick" : "Tick");
+        updateCount();
+        await this.plugin.saveSettings();
+      });
+      remove.addEventListener("click", async () => {
+        s.checklist = s.checklist.filter((i) => i.id !== item.id);
+        for (const k of Object.keys(s.checklistLog)) {
+          const left = s.checklistLog[k].filter((id) => id !== item.id);
+          if (left.length)
+            s.checklistLog[k] = left;
+          else
+            delete s.checklistLog[k];
+        }
+        await this.plugin.saveSettings();
+        row.addClass("dp-cl-leaving");
+        window.setTimeout(() => this.renderChecklist(), 180);
+      });
+      text.addEventListener("dblclick", () => {
+        const input2 = createEl("input", { type: "text", cls: "dp-cl-input", value: item.text });
+        text.replaceWith(input2);
+        input2.focus();
+        input2.select();
+        let settled = false;
+        const finish = async (save) => {
+          if (settled)
+            return;
+          settled = true;
+          const v = input2.value.trim();
+          if (save && v && v !== item.text) {
+            item.text = v;
+            await this.plugin.saveSettings();
+          }
+          this.renderChecklist();
+        };
+        input2.addEventListener("keydown", (e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            void finish(true);
+          } else if (e.key === "Escape") {
+            e.preventDefault();
+            void finish(false);
+          }
+        });
+        input2.addEventListener("blur", () => void finish(true));
+      });
+    }
+    const addRow = list.createDiv({ cls: "dp-cl-row dp-cl-add" });
+    const plus = addRow.createDiv({ cls: "dp-cl-plus" });
+    (0, import_obsidian.setIcon)(plus, "plus");
+    const input = addRow.createEl("input", {
+      type: "text",
+      cls: "dp-cl-input",
+      attr: { placeholder: s.checklist.length ? "Add item" : "Add something you do every day" }
+    });
+    input.addEventListener("keydown", async (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        const v = input.value.trim();
+        if (!v)
+          return;
+        s.checklist = [...s.checklist, { id: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, text: v }];
+        await this.plugin.saveSettings();
+        this.renderChecklist(true);
+      } else if (e.key === "Escape") {
+        input.value = "";
+        input.blur();
+      }
+    });
+    if (focusAdd)
+      input.focus();
   }
   // ---------- Inline task creation (Week mode) ----------
   async beginCreateTask(container, date, boundMin, evt) {
@@ -428,6 +614,7 @@ var AgendaView = class extends import_obsidian.ItemView {
   }
   addNowLine(container, date) {
     const el = container.createDiv({ cls: "dp-now-line" });
+    el.createDiv({ cls: "dp-now-dot" });
     this.nowLines.push({ el, date });
     this.positionNowLine(el, date);
   }
@@ -482,6 +669,7 @@ var AgendaView = class extends import_obsidian.ItemView {
       const origEnd = endMin;
       const duration = origEnd - origStart;
       const startY = downEvt.clientY;
+      block.addClass("dp-task-lifted");
       const onMove = (moveEvt) => {
         const deltaMin = snap((moveEvt.clientY - startY) / PIXELS_PER_MINUTE, snapMinutes);
         let newStart = origStart + deltaMin;
@@ -588,7 +776,22 @@ var AgendaPlugin = class extends import_obsidian.Plugin {
     }
   }
   async loadSettings() {
-    this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
+    var _a, _b, _c;
+    const raw = (_a = await this.loadData()) != null ? _a : {};
+    this.settings = Object.assign({}, DEFAULT_SETTINGS, raw);
+    this.settings.checklist = [...(_b = this.settings.checklist) != null ? _b : []];
+    const log = {};
+    for (const [k, v] of Object.entries((_c = raw.checklistLog) != null ? _c : {})) {
+      if (Array.isArray(v) && v.length)
+        log[k] = v.filter((id) => typeof id === "string");
+    }
+    if (typeof raw.checklistDate === "string" && Array.isArray(raw.checklistDone) && raw.checklistDone.length && !log[raw.checklistDate]) {
+      log[raw.checklistDate] = raw.checklistDone.filter((id) => typeof id === "string");
+    }
+    this.settings.checklistLog = log;
+    const loose = this.settings;
+    for (const k of ["checklistDate", "checklistDone", "aiModel", "aiUrl"])
+      delete loose[k];
   }
   async saveSettings() {
     await this.saveData(this.settings);

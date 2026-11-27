@@ -8,6 +8,7 @@ import {
 	TFile,
 	WorkspaceLeaf,
 	moment,
+	setIcon,
 } from 'obsidian';
 
 type Moment = ReturnType<typeof moment>;
@@ -24,6 +25,17 @@ interface AgendaSettings {
 	endHour: number;
 	snapMinutes: number;
 	defaultDurationMinutes: number;
+	// The daily checklist under the month calendar: the same small things
+	// every day, ticked off day by day. The log keeps each day's ticks
+	// ('YYYY-MM-DD' -> ids of the items ticked that day), so a past day
+	// still shows what was done on it.
+	checklist: ChecklistItem[];
+	checklistLog: Record<string, string[]>;
+}
+
+interface ChecklistItem {
+	id: string;
+	text: string;
 }
 
 const DEFAULT_SETTINGS: AgendaSettings = {
@@ -32,6 +44,8 @@ const DEFAULT_SETTINGS: AgendaSettings = {
 	endHour: 24,
 	snapMinutes: 10,
 	defaultDurationMinutes: 30,
+	checklist: [],
+	checklistLog: {},
 };
 
 interface PlannerTask {
@@ -193,6 +207,9 @@ class AgendaView extends ItemView {
 	plugin: AgendaPlugin;
 	viewMode: ViewMode = 'week';
 	targetDate: Moment = moment().startOf('day');
+	// The day the checklist shows: today, or a day picked in the month grid.
+	checklistDay: Moment = moment().startOf('day');
+	lastToday = moment().format('YYYY-MM-DD');
 	refreshTimer: number | null = null;
 	nowTimer: number | null = null;
 	nowLines: { el: HTMLDivElement; date: Moment }[] = [];
@@ -203,9 +220,11 @@ class AgendaView extends ItemView {
 	modeSwitchEl!: HTMLDivElement;
 	weekModeBtn!: HTMLButtonElement;
 	monthModeBtn!: HTMLButtonElement;
-	dateLabelEl!: HTMLSpanElement;
+	dateLabelEl!: HTMLDivElement;
 	todayBtn!: HTMLButtonElement;
 	bodyEl!: HTMLDivElement;
+	checklistEl!: HTMLDivElement;
+	rootEl!: HTMLElement;
 
 	constructor(leaf: WorkspaceLeaf, plugin: AgendaPlugin) {
 		super(leaf);
@@ -228,40 +247,50 @@ class AgendaView extends ItemView {
 		const container = this.containerEl.children[1] as HTMLElement;
 		container.empty();
 		container.addClass('dp-container');
+		this.rootEl = container;
 
+		// Header, Calendar-style: a large "November 2026" title with the
+		// arrows and Today on the right, and a segmented Week/Month control
+		// underneath. The view refreshes itself on vault changes, so the old
+		// refresh button is gone.
 		this.headerEl = container.createDiv({ cls: 'dp-header' });
 
+		const titleRow = this.headerEl.createDiv({ cls: 'dp-title-row' });
+		this.dateLabelEl = titleRow.createDiv({ cls: 'dp-date-label' });
+		const nav = titleRow.createDiv({ cls: 'dp-nav' });
+		const prevBtn = nav.createEl('button', { cls: 'dp-nav-btn', attr: { 'aria-label': 'Previous' } });
+		setIcon(prevBtn, 'chevron-left');
+		prevBtn.addEventListener('click', () => {
+			this.targetDate = this.targetDate.clone().subtract(1, this.viewMode);
+			this.render('back');
+		});
+		this.todayBtn = nav.createEl('button', { cls: 'dp-today-btn', text: 'Today' });
+		this.todayBtn.addEventListener('click', () => {
+			const before = this.targetDate;
+			this.targetDate = moment().startOf('day');
+			this.checklistDay = moment().startOf('day');
+			this.render(this.targetDate.isBefore(before) ? 'back' : 'forward');
+			this.renderChecklist();
+		});
+		const nextBtn = nav.createEl('button', { cls: 'dp-nav-btn', attr: { 'aria-label': 'Next' } });
+		setIcon(nextBtn, 'chevron-right');
+		nextBtn.addEventListener('click', () => {
+			this.targetDate = this.targetDate.clone().add(1, this.viewMode);
+			this.render('forward');
+		});
+
 		this.modeSwitchEl = this.headerEl.createDiv({ cls: 'dp-mode-switch' });
+		this.modeSwitchEl.createDiv({ cls: 'dp-mode-thumb' });
 		this.weekModeBtn = this.modeSwitchEl.createEl('button', { cls: 'dp-mode-btn', text: 'Week' });
 		this.monthModeBtn = this.modeSwitchEl.createEl('button', { cls: 'dp-mode-btn', text: 'Month' });
 		this.weekModeBtn.addEventListener('click', () => this.setMode('week'));
 		this.monthModeBtn.addEventListener('click', () => this.setMode('month'));
 
-		const nav = this.headerEl.createDiv({ cls: 'dp-nav' });
-		const prevBtn = nav.createEl('button', { cls: 'dp-nav-btn', text: '‹' });
-		prevBtn.addEventListener('click', () => {
-			this.targetDate = this.targetDate.clone().subtract(1, this.viewMode);
-			this.render();
-		});
-		this.dateLabelEl = nav.createSpan({ cls: 'dp-date-label' });
-		const nextBtn = nav.createEl('button', { cls: 'dp-nav-btn', text: '›' });
-		nextBtn.addEventListener('click', () => {
-			this.targetDate = this.targetDate.clone().add(1, this.viewMode);
-			this.render();
-		});
-
-		const actions = this.headerEl.createDiv({ cls: 'dp-actions' });
-		this.todayBtn = actions.createEl('button', { text: 'Today' });
-		this.todayBtn.addEventListener('click', () => {
-			this.targetDate = moment().startOf('day');
-			this.render();
-		});
-		const refreshBtn = actions.createEl('button', { text: '⟳' });
-		refreshBtn.addEventListener('click', () => this.render());
-
 		this.bodyEl = container.createDiv({ cls: 'dp-body' });
+		this.checklistEl = container.createDiv({ cls: 'dp-checklist' });
 
 		this.render();
+		this.renderChecklist();
 
 		const scheduleRefresh = () => {
 			if (this.editingInline) return; // don't let our own in-progress task-creation write trigger a refresh mid-edit
@@ -273,7 +302,18 @@ class AgendaView extends ItemView {
 		this.registerEvent(this.app.vault.on('delete', () => scheduleRefresh()));
 		this.registerEvent(this.app.vault.on('create', () => scheduleRefresh()));
 
-		this.nowTimer = window.setInterval(() => this.refreshNowLines(), 60_000);
+		this.nowTimer = window.setInterval(() => {
+			this.refreshNowLines();
+			// At midnight the list moves on to the new day (unless another day
+			// was picked) and the month grid's today marker moves with it.
+			const today = moment().format('YYYY-MM-DD');
+			if (today !== this.lastToday) {
+				if (this.checklistDay.format('YYYY-MM-DD') === this.lastToday) this.checklistDay = moment().startOf('day');
+				this.lastToday = today;
+				this.renderChecklist();
+				if (this.viewMode === 'month') this.render();
+			}
+		}, 60_000);
 	}
 
 	async onClose(): Promise<void> {
@@ -282,37 +322,55 @@ class AgendaView extends ItemView {
 	}
 
 	setMode(mode: ViewMode): void {
+		if (mode === this.viewMode) return;
 		this.viewMode = mode;
-		this.render();
+		this.render(mode === 'month' ? 'back' : 'forward');
 	}
 
 	goToWeek(date: Moment): void {
 		this.targetDate = date.clone().startOf('day');
 		this.viewMode = 'week';
-		this.render();
+		this.render('forward');
 	}
 
 	updateHeader(): void {
 		this.weekModeBtn.toggleClass('dp-mode-btn-active', this.viewMode === 'week');
 		this.monthModeBtn.toggleClass('dp-mode-btn-active', this.viewMode === 'month');
+		this.modeSwitchEl.toggleClass('dp-mode-month', this.viewMode === 'month');
+		this.rootEl.toggleClass('dp-is-month', this.viewMode === 'month');
 
+		// Bold month, light year, as in Calendar. A week that spans two months
+		// shows both ("Nov – Dec 2026").
 		const now = moment();
+		this.dateLabelEl.empty();
+		const title = (bold: string, light: string) => {
+			this.dateLabelEl.createSpan({ cls: 'dp-date-month', text: bold });
+			this.dateLabelEl.createSpan({ cls: 'dp-date-year', text: ` ${light}` });
+		};
 		if (this.viewMode === 'week') {
 			const start = this.targetDate.clone().startOf('isoWeek');
 			const end = start.clone().add(6, 'days');
-			this.dateLabelEl.setText(`${start.format('MMM D')} – ${end.format('MMM D')}`);
+			if (start.isSame(end, 'month')) title(start.format('MMMM'), start.format('YYYY'));
+			else title(`${start.format('MMM')} – ${end.format('MMM')}`, end.format('YYYY'));
 			this.todayBtn.disabled = now.isBetween(start, end, 'day', '[]');
 		} else {
-			this.dateLabelEl.setText(this.targetDate.format('MMMM YYYY'));
+			title(this.targetDate.format('MMMM'), this.targetDate.format('YYYY'));
 			this.todayBtn.disabled = now.isSame(this.targetDate, 'month');
 		}
 	}
 
-	async render(): Promise<void> {
+	// direction: which way the content slides in after the arrows or Today
+	// (none for a plain refresh, so live updates never twitch).
+	async render(direction: 'back' | 'forward' | 'none' = 'none'): Promise<void> {
 		const token = ++this.renderToken;
 		this.bodyEl.empty();
 		this.nowLines = [];
 		this.updateHeader();
+		this.bodyEl.removeClass('dp-slide-back', 'dp-slide-forward');
+		if (direction !== 'none') {
+			void this.bodyEl.offsetWidth; // restart the animation
+			this.bodyEl.addClass(direction === 'back' ? 'dp-slide-back' : 'dp-slide-forward');
+		}
 
 		if (this.viewMode === 'week') return this.renderWeekMode(token);
 		return this.renderMonthMode(token);
@@ -341,6 +399,7 @@ class AgendaView extends ItemView {
 			const { tasks } = loaded[i];
 			const cell = headers.createDiv({ cls: 'dp-week-header-cell' });
 			if (d.isSame(moment(), 'day')) cell.addClass('dp-week-header-cell-today');
+			if (d.isBefore(moment(), 'day')) cell.addClass('dp-week-header-cell-past');
 			cell.createDiv({ cls: 'dp-week-header-day', text: d.format('ddd') });
 			cell.createDiv({ cls: 'dp-week-header-date', text: d.format('D') });
 			if (tasks.length > 0) {
@@ -401,13 +460,152 @@ class AgendaView extends ItemView {
 			const cell = grid.createDiv({ cls: 'dp-month-cell' });
 			if (d.month() !== monthStart.month()) cell.addClass('dp-month-cell-muted');
 			if (d.isSame(moment(), 'day')) cell.addClass('dp-month-cell-today');
-			cell.createDiv({ cls: 'dp-month-daynum', text: d.format('D') });
+			if (d.day() === 0 || d.day() === 6) cell.addClass('dp-month-cell-weekend');
+			cell.createDiv({ cls: 'dp-month-daynum' }).createSpan({ text: d.format('D') });
 			if (tasks.length > 0) {
-				const done = tasks.filter((t) => t.checked).length;
-				cell.createDiv({ cls: 'dp-month-badge', text: `${done}/${tasks.length}` });
+				// One dot per task, filled once it's done (up to six, then "+n").
+				const dots = cell.createDiv({ cls: 'dp-month-dots', attr: { 'aria-label': `${tasks.filter((t) => t.checked).length} of ${tasks.length} done` } });
+				tasks.slice(0, 6).forEach((t) => dots.createSpan({ cls: t.checked ? 'dp-dot dp-dot-done' : 'dp-dot' }));
+				if (tasks.length > 6) dots.createSpan({ cls: 'dp-dot-more', text: `+${tasks.length - 6}` });
 			}
-			cell.addEventListener('click', () => this.goToWeek(d));
+			if (d.isSame(this.checklistDay, 'day')) cell.addClass('dp-month-cell-selected');
+			cell.setAttr('title', 'Click to show this day\'s checklist, click again to open the week');
+			// The first click picks the day for the checklist; a click on the
+			// day already picked opens its week.
+			cell.addEventListener('click', () => {
+				if (d.isSame(this.checklistDay, 'day')) {
+					this.goToWeek(d);
+					return;
+				}
+				this.checklistDay = d.clone().startOf('day');
+				grid.querySelectorAll('.dp-month-cell-selected').forEach((c) => c.removeClass('dp-month-cell-selected'));
+				cell.addClass('dp-month-cell-selected');
+				this.renderChecklist();
+			});
 		});
+	}
+
+	// ---------- Daily checklist (under the calendar) ----------
+
+	// Small things to do every day. The list is the same every day; the
+	// ticks belong to the day shown (today, or the day picked in the month
+	// grid), so past days keep theirs and a forgotten tick can be added
+	// later. Future days can't be ticked. Ticking and removing update the
+	// rows in place so the check can animate; adding and renaming redraw.
+	renderChecklist(focusAdd = false): void {
+		const s = this.plugin.settings;
+		const day = this.checklistDay;
+		const key = day.format('YYYY-MM-DD');
+		const now = moment();
+		const isFuture = day.isAfter(now, 'day');
+		const doneIds = () => s.checklistLog[key] ?? [];
+		const setDone = (ids: string[]) => {
+			if (ids.length) s.checklistLog[key] = ids;
+			else delete s.checklistLog[key];
+		};
+		const el = this.checklistEl;
+		el.empty();
+		el.toggleClass('dp-cl-future', isFuture);
+
+		const head = el.createDiv({ cls: 'dp-cl-head' });
+		const titleWrap = head.createDiv({ cls: 'dp-cl-title' });
+		titleWrap.createSpan({ text: 'Daily' });
+		const dayName = day.isSame(now, 'day')
+			? 'Today'
+			: day.isSame(now.clone().subtract(1, 'day'), 'day')
+				? 'Yesterday'
+				: day.isSame(now.clone().add(1, 'day'), 'day')
+					? 'Tomorrow'
+					: day.format(day.isSame(now, 'year') ? 'ddd D MMM' : 'ddd D MMM YYYY');
+		titleWrap.createSpan({ cls: 'dp-cl-date', text: dayName });
+		const count = head.createDiv({ cls: 'dp-cl-count' });
+		const updateCount = () => {
+			const n = s.checklist.length;
+			const done = s.checklist.filter((i) => doneIds().includes(i.id)).length;
+			count.setText(n === 0 || isFuture ? '' : done === n ? 'All done' : `${done} of ${n}`);
+			count.toggleClass('dp-cl-count-done', n > 0 && done === n);
+		};
+		updateCount();
+
+		const list = el.createDiv({ cls: 'dp-cl-list' });
+		for (const item of s.checklist) {
+			const isDone = doneIds().includes(item.id);
+			const row = list.createDiv({ cls: isDone ? 'dp-cl-row dp-cl-done' : 'dp-cl-row' });
+			const check = row.createEl('button', { cls: 'dp-cl-check', attr: { 'aria-label': isDone ? 'Untick' : 'Tick' } });
+			if (isFuture) check.disabled = true;
+			setIcon(check, 'check');
+			const text = row.createDiv({ cls: 'dp-cl-text', text: item.text, attr: { title: 'Double-click to rename' } });
+			const remove = row.createEl('button', { cls: 'dp-cl-remove', attr: { 'aria-label': 'Remove' } });
+			setIcon(remove, 'x');
+
+			check.addEventListener('click', async () => {
+				if (isFuture) return;
+				const nowDone = !doneIds().includes(item.id);
+				setDone(nowDone ? [...doneIds(), item.id] : doneIds().filter((id) => id !== item.id));
+				row.toggleClass('dp-cl-done', nowDone);
+				check.setAttr('aria-label', nowDone ? 'Untick' : 'Tick');
+				updateCount();
+				await this.plugin.saveSettings();
+			});
+			remove.addEventListener('click', async () => {
+				// Removing takes the item off the list for every day, ticks included.
+				s.checklist = s.checklist.filter((i) => i.id !== item.id);
+				for (const k of Object.keys(s.checklistLog)) {
+					const left = s.checklistLog[k].filter((id) => id !== item.id);
+					if (left.length) s.checklistLog[k] = left;
+					else delete s.checklistLog[k];
+				}
+				await this.plugin.saveSettings();
+				row.addClass('dp-cl-leaving');
+				window.setTimeout(() => this.renderChecklist(), 180);
+			});
+			text.addEventListener('dblclick', () => {
+				const input = createEl('input', { type: 'text', cls: 'dp-cl-input', value: item.text });
+				text.replaceWith(input);
+				input.focus();
+				input.select();
+				let settled = false;
+				const finish = async (save: boolean) => {
+					if (settled) return;
+					settled = true;
+					const v = input.value.trim();
+					if (save && v && v !== item.text) {
+						item.text = v;
+						await this.plugin.saveSettings();
+					}
+					this.renderChecklist();
+				};
+				input.addEventListener('keydown', (e: KeyboardEvent) => {
+					if (e.key === 'Enter') { e.preventDefault(); void finish(true); }
+					else if (e.key === 'Escape') { e.preventDefault(); void finish(false); }
+				});
+				input.addEventListener('blur', () => void finish(true));
+			});
+		}
+
+		// The add row: type and press Enter; the field stays open for the next one.
+		const addRow = list.createDiv({ cls: 'dp-cl-row dp-cl-add' });
+		const plus = addRow.createDiv({ cls: 'dp-cl-plus' });
+		setIcon(plus, 'plus');
+		const input = addRow.createEl('input', {
+			type: 'text',
+			cls: 'dp-cl-input',
+			attr: { placeholder: s.checklist.length ? 'Add item' : 'Add something you do every day' },
+		});
+		input.addEventListener('keydown', async (e: KeyboardEvent) => {
+			if (e.key === 'Enter') {
+				e.preventDefault();
+				const v = input.value.trim();
+				if (!v) return;
+				s.checklist = [...s.checklist, { id: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, text: v }];
+				await this.plugin.saveSettings();
+				this.renderChecklist(true);
+			} else if (e.key === 'Escape') {
+				input.value = '';
+				input.blur();
+			}
+		});
+		if (focusAdd) input.focus();
 	}
 
 	// ---------- Inline task creation (Week mode) ----------
@@ -518,6 +716,7 @@ class AgendaView extends ItemView {
 
 	addNowLine(container: HTMLElement, date: Moment): void {
 		const el = container.createDiv({ cls: 'dp-now-line' });
+		el.createDiv({ cls: 'dp-now-dot' });
 		this.nowLines.push({ el, date });
 		this.positionNowLine(el, date);
 	}
@@ -583,6 +782,7 @@ class AgendaView extends ItemView {
 			const origEnd = endMin;
 			const duration = origEnd - origStart;
 			const startY = downEvt.clientY;
+			block.addClass('dp-task-lifted');
 
 			const onMove = (moveEvt: PointerEvent) => {
 				const deltaMin = snap((moveEvt.clientY - startY) / PIXELS_PER_MINUTE, snapMinutes);
@@ -703,7 +903,22 @@ export default class AgendaPlugin extends Plugin implements AgendaPluginInterfac
 	}
 
 	async loadSettings(): Promise<void> {
-		this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
+		const raw = ((await this.loadData()) ?? {}) as Record<string, unknown>;
+		this.settings = Object.assign({}, DEFAULT_SETTINGS, raw);
+		this.settings.checklist = [...(this.settings.checklist ?? [])];
+		const log: Record<string, string[]> = {};
+		for (const [k, v] of Object.entries((raw.checklistLog ?? {}) as Record<string, unknown>)) {
+			if (Array.isArray(v) && v.length) log[k] = v.filter((id): id is string => typeof id === 'string');
+		}
+		// Before 2026-11-27 only today's ticks were kept (checklistDate +
+		// checklistDone); carry them into the log.
+		if (typeof raw.checklistDate === 'string' && Array.isArray(raw.checklistDone) && raw.checklistDone.length && !log[raw.checklistDate]) {
+			log[raw.checklistDate] = raw.checklistDone.filter((id): id is string => typeof id === 'string');
+		}
+		this.settings.checklistLog = log;
+		// Drop the old checklist fields and the removed quick-add settings.
+		const loose = this.settings as unknown as Record<string, unknown>;
+		for (const k of ['checklistDate', 'checklistDone', 'aiModel', 'aiUrl']) delete loose[k];
 	}
 
 	async saveSettings(): Promise<void> {
