@@ -486,22 +486,40 @@ class HoraeView extends ItemView {
 	// (none for a plain refresh, so live updates never twitch).
 	async render(direction: 'back' | 'forward' | 'none' = 'none'): Promise<void> {
 		const token = ++this.renderToken;
-		this.bodyEl.empty();
-		this.nowLines = [];
+		// A direct redraw makes any pending debounced one unnecessary.
+		if (this.refreshTimer) {
+			window.clearTimeout(this.refreshTimer);
+			this.refreshTimer = null;
+		}
 		this.updateHeader();
+
+		// Build the new view off-screen while the notes load, then swap it in
+		// at once, so the old view stays up until then and nothing blanks.
+		const next = createDiv();
+		const nowLines: { el: HTMLDivElement; date: Moment }[] = [];
+		const built = this.viewMode === 'week'
+			? await this.renderWeekMode(token, next, nowLines)
+			: await this.renderMonthMode(token, next);
+		if (!built || token !== this.renderToken) return; // a newer render took over
+
+		const { scrollTop, scrollLeft } = this.bodyEl;
+		this.bodyEl.replaceChildren(...Array.from(next.childNodes));
+		this.nowLines = nowLines;
+		this.refreshNowLines();
 		this.bodyEl.removeClass('dp-slide-back', 'dp-slide-forward');
 		if (direction !== 'none') {
 			void this.bodyEl.offsetWidth; // restart the animation
 			this.bodyEl.addClass(direction === 'back' ? 'dp-slide-back' : 'dp-slide-forward');
+		} else {
+			// A refresh keeps the view where it was scrolled to.
+			this.bodyEl.scrollTop = scrollTop;
+			this.bodyEl.scrollLeft = scrollLeft;
 		}
-
-		if (this.viewMode === 'week') return this.renderWeekMode(token);
-		return this.renderMonthMode(token);
 	}
 
 	// ---------- Week mode ----------
 
-	async renderWeekMode(token: number): Promise<void> {
+	async renderWeekMode(token: number, body: HTMLElement, nowLines: { el: HTMLDivElement; date: Moment }[]): Promise<boolean> {
 		const { startHour, endHour, plannerHeading, snapMinutes } = this.plugin.settings;
 		const totalMinutes = (endHour - startHour) * 60;
 		const boundMin = { min: startHour * 60, max: endHour * 60 };
@@ -512,7 +530,7 @@ class HoraeView extends ItemView {
 		const notes = await Promise.all(
 			Array.from({ length: 8 }, (_, i) => loadDay(this.app, weekStart.clone().add(i, 'days'), plannerHeading))
 		);
-		if (token !== this.renderToken) return; // a newer render started while these files were loading; discard this stale pass
+		if (token !== this.renderToken) return false; // a newer render started while these files were loading; discard this stale pass
 		const loaded = days.map((_, i) => ({ tasks: columnTasks(notes[i], notes[i + 1], startHour, endHour, snapMinutes) }));
 
 		// Headers and the timeline are both direct children of bodyEl (not wrapped in
@@ -520,7 +538,7 @@ class HoraeView extends ItemView {
 		// both axes — position:sticky only sticks relative to its nearest scrollable
 		// ancestor, so nesting a separate horizontal-scroll wrapper here would stop
 		// the header from sticking vertically at all.
-		const headers = this.bodyEl.createDiv({ cls: 'dp-week-headers' });
+		const headers = body.createDiv({ cls: 'dp-week-headers' });
 		headers.createDiv({ cls: 'dp-week-gutter' });
 		days.forEach((d, i) => {
 			const { tasks } = loaded[i];
@@ -535,7 +553,7 @@ class HoraeView extends ItemView {
 			}
 		});
 
-		const row = this.bodyEl.createDiv({ cls: 'dp-week-row' });
+		const row = body.createDiv({ cls: 'dp-week-row' });
 		const gutter = row.createDiv({ cls: 'dp-week-gutter dp-week-gutter-body' });
 		gutter.style.height = `${totalMinutes * PIXELS_PER_MINUTE}px`;
 		this.renderHourGrid(gutter, startHour, endHour, true, true);
@@ -548,7 +566,7 @@ class HoraeView extends ItemView {
 
 			// Every column gets a now line; it shows only on today, or on
 			// yesterday's column in the hours after midnight.
-			this.addNowLine(col, d);
+			this.addNowLine(col, d, nowLines);
 
 			for (const ct of tasks) {
 				this.renderTaskBlock(col, d, ct, boundMin, true);
@@ -559,11 +577,13 @@ class HoraeView extends ItemView {
 				void this.beginCreateTask(col, d, boundMin, evt);
 			});
 		});
+
+		return true;
 	}
 
 	// ---------- Month mode ----------
 
-	async renderMonthMode(token: number): Promise<void> {
+	async renderMonthMode(token: number, body: HTMLElement): Promise<boolean> {
 		const { plannerHeading } = this.plugin.settings;
 		const monthStart = this.targetDate.clone().startOf('month');
 		const gridStart = monthStart.clone().startOf('isoWeek');
@@ -572,14 +592,14 @@ class HoraeView extends ItemView {
 		const days = Array.from({ length: weeks * 7 }, (_, i) => gridStart.clone().add(i, 'days'));
 
 		const loaded = await Promise.all(days.map((d) => loadDay(this.app, d, plannerHeading)));
-		if (token !== this.renderToken) return; // a newer render started while these files were loading; discard this stale pass
+		if (token !== this.renderToken) return false; // a newer render started while these files were loading; discard this stale pass
 
-		const weekdayRow = this.bodyEl.createDiv({ cls: 'dp-month-weekdays' });
+		const weekdayRow = body.createDiv({ cls: 'dp-month-weekdays' });
 		for (let i = 0; i < 7; i++) {
 			weekdayRow.createDiv({ cls: 'dp-month-weekday', text: gridStart.clone().add(i, 'days').format('ddd') });
 		}
 
-		const grid = this.bodyEl.createDiv({ cls: 'dp-month-grid' });
+		const grid = body.createDiv({ cls: 'dp-month-grid' });
 		days.forEach((d, i) => {
 			const { tasks } = loaded[i];
 			const cell = grid.createDiv({ cls: 'dp-month-cell' });
@@ -612,6 +632,8 @@ class HoraeView extends ItemView {
 				this.renderChecklist();
 			});
 		});
+
+		return true;
 	}
 
 	// ---------- Daily checklist (under the calendar) ----------
@@ -760,15 +782,18 @@ class HoraeView extends ItemView {
 		const endStr = noteTime(endMin - shift);
 		const marker = `- [ ] ${startStr} - ${endStr} `;
 
+		// Set before the note is created or given its heading, so our own
+		// writes don't schedule a redraw that would wipe the new block.
+		this.editingInline = true;
 		let file: TFile;
 		try {
 			file = await ensureNoteWithHeading(this.app, noteDate, plannerHeading, this.plugin.settings.newNoteFolder);
 		} catch (e) {
+			this.editingInline = false;
 			new Notice(`Could not create note: ${e}`);
 			return;
 		}
 
-		this.editingInline = true;
 		const data = await this.app.vault.read(file);
 		const lines = data.split('\n');
 		const insertAt = findInsertionIndex(lines, plannerHeading);
@@ -847,10 +872,10 @@ class HoraeView extends ItemView {
 		}
 	}
 
-	addNowLine(container: HTMLElement, date: Moment): void {
+	addNowLine(container: HTMLElement, date: Moment, into: { el: HTMLDivElement; date: Moment }[]): void {
 		const el = container.createDiv({ cls: 'dp-now-line' });
 		el.createDiv({ cls: 'dp-now-dot' });
-		this.nowLines.push({ el, date });
+		into.push({ el, date });
 		this.positionNowLine(el, date);
 	}
 

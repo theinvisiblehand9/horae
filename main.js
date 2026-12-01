@@ -403,20 +403,31 @@ var HoraeView = class extends import_obsidian2.ItemView {
   // (none for a plain refresh, so live updates never twitch).
   async render(direction = "none") {
     const token = ++this.renderToken;
-    this.bodyEl.empty();
-    this.nowLines = [];
+    if (this.refreshTimer) {
+      window.clearTimeout(this.refreshTimer);
+      this.refreshTimer = null;
+    }
     this.updateHeader();
+    const next = createDiv();
+    const nowLines = [];
+    const built = this.viewMode === "week" ? await this.renderWeekMode(token, next, nowLines) : await this.renderMonthMode(token, next);
+    if (!built || token !== this.renderToken)
+      return;
+    const { scrollTop, scrollLeft } = this.bodyEl;
+    this.bodyEl.replaceChildren(...Array.from(next.childNodes));
+    this.nowLines = nowLines;
+    this.refreshNowLines();
     this.bodyEl.removeClass("dp-slide-back", "dp-slide-forward");
     if (direction !== "none") {
       void this.bodyEl.offsetWidth;
       this.bodyEl.addClass(direction === "back" ? "dp-slide-back" : "dp-slide-forward");
+    } else {
+      this.bodyEl.scrollTop = scrollTop;
+      this.bodyEl.scrollLeft = scrollLeft;
     }
-    if (this.viewMode === "week")
-      return this.renderWeekMode(token);
-    return this.renderMonthMode(token);
   }
   // ---------- Week mode ----------
-  async renderWeekMode(token) {
+  async renderWeekMode(token, body, nowLines) {
     const { startHour, endHour, plannerHeading, snapMinutes } = this.plugin.settings;
     const totalMinutes = (endHour - startHour) * 60;
     const boundMin = { min: startHour * 60, max: endHour * 60 };
@@ -426,9 +437,9 @@ var HoraeView = class extends import_obsidian2.ItemView {
       Array.from({ length: 8 }, (_, i) => loadDay(this.app, weekStart.clone().add(i, "days"), plannerHeading))
     );
     if (token !== this.renderToken)
-      return;
+      return false;
     const loaded = days.map((_, i) => ({ tasks: columnTasks(notes[i], notes[i + 1], startHour, endHour, snapMinutes) }));
-    const headers = this.bodyEl.createDiv({ cls: "dp-week-headers" });
+    const headers = body.createDiv({ cls: "dp-week-headers" });
     headers.createDiv({ cls: "dp-week-gutter" });
     days.forEach((d, i) => {
       const { tasks } = loaded[i];
@@ -444,7 +455,7 @@ var HoraeView = class extends import_obsidian2.ItemView {
         cell.createDiv({ cls: "dp-week-badge", text: `${done}/${tasks.length}` });
       }
     });
-    const row = this.bodyEl.createDiv({ cls: "dp-week-row" });
+    const row = body.createDiv({ cls: "dp-week-row" });
     const gutter = row.createDiv({ cls: "dp-week-gutter dp-week-gutter-body" });
     gutter.style.height = `${totalMinutes * PIXELS_PER_MINUTE}px`;
     this.renderHourGrid(gutter, startHour, endHour, true, true);
@@ -453,7 +464,7 @@ var HoraeView = class extends import_obsidian2.ItemView {
       const col = row.createDiv({ cls: "dp-week-col dp-week-col-creatable" });
       col.style.height = `${totalMinutes * PIXELS_PER_MINUTE}px`;
       this.renderHourGrid(col, startHour, endHour, false);
-      this.addNowLine(col, d);
+      this.addNowLine(col, d, nowLines);
       for (const ct of tasks) {
         this.renderTaskBlock(col, d, ct, boundMin, true);
       }
@@ -463,9 +474,10 @@ var HoraeView = class extends import_obsidian2.ItemView {
         void this.beginCreateTask(col, d, boundMin, evt);
       });
     });
+    return true;
   }
   // ---------- Month mode ----------
-  async renderMonthMode(token) {
+  async renderMonthMode(token, body) {
     const { plannerHeading } = this.plugin.settings;
     const monthStart = this.targetDate.clone().startOf("month");
     const gridStart = monthStart.clone().startOf("isoWeek");
@@ -474,12 +486,12 @@ var HoraeView = class extends import_obsidian2.ItemView {
     const days = Array.from({ length: weeks * 7 }, (_, i) => gridStart.clone().add(i, "days"));
     const loaded = await Promise.all(days.map((d) => loadDay(this.app, d, plannerHeading)));
     if (token !== this.renderToken)
-      return;
-    const weekdayRow = this.bodyEl.createDiv({ cls: "dp-month-weekdays" });
+      return false;
+    const weekdayRow = body.createDiv({ cls: "dp-month-weekdays" });
     for (let i = 0; i < 7; i++) {
       weekdayRow.createDiv({ cls: "dp-month-weekday", text: gridStart.clone().add(i, "days").format("ddd") });
     }
-    const grid = this.bodyEl.createDiv({ cls: "dp-month-grid" });
+    const grid = body.createDiv({ cls: "dp-month-grid" });
     days.forEach((d, i) => {
       const { tasks } = loaded[i];
       const cell = grid.createDiv({ cls: "dp-month-cell" });
@@ -515,6 +527,7 @@ var HoraeView = class extends import_obsidian2.ItemView {
         this.renderChecklist();
       });
     });
+    return true;
   }
   // ---------- Daily checklist (under the calendar) ----------
   // Small things to do every day. The list is the same every day; the
@@ -656,14 +669,15 @@ var HoraeView = class extends import_obsidian2.ItemView {
     const startStr = noteTime(startMin - shift);
     const endStr = noteTime(endMin - shift);
     const marker = `- [ ] ${startStr} - ${endStr} `;
+    this.editingInline = true;
     let file;
     try {
       file = await ensureNoteWithHeading(this.app, noteDate, plannerHeading, this.plugin.settings.newNoteFolder);
     } catch (e) {
+      this.editingInline = false;
       new import_obsidian2.Notice(`Could not create note: ${e}`);
       return;
     }
-    this.editingInline = true;
     const data = await this.app.vault.read(file);
     const lines = data.split("\n");
     const insertAt = findInsertionIndex(lines, plannerHeading);
@@ -734,10 +748,10 @@ var HoraeView = class extends import_obsidian2.ItemView {
       }
     }
   }
-  addNowLine(container, date) {
+  addNowLine(container, date, into) {
     const el = container.createDiv({ cls: "dp-now-line" });
     el.createDiv({ cls: "dp-now-dot" });
-    this.nowLines.push({ el, date });
+    into.push({ el, date });
     this.positionNowLine(el, date);
   }
   positionNowLine(el, date) {
