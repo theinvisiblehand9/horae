@@ -30,6 +30,7 @@ var MIN_BLOCK_HEIGHT = 16;
 var REFRESH_DEBOUNCE_MS = 400;
 var DEFAULT_SETTINGS = {
   plannerHeading: "Day planner",
+  newNoteFolder: "",
   startHour: 6,
   endHour: 24,
   snapMinutes: 10,
@@ -152,17 +153,19 @@ function findNoteFileForDate(app, date) {
   const match = app.vault.getMarkdownFiles().find((f) => f.basename === expectedBasename);
   return match != null ? match : null;
 }
-async function createNoteFileForDate(app, date, plannerHeading) {
+function newNoteFolder(app, date, setting) {
   var _a, _b, _c, _d, _e;
+  const custom = setting.trim();
+  if (custom)
+    return (0, import_obsidian.normalizePath)(custom.replace(/\{([^}]+)\}/g, (_, f) => date.format(f)));
+  const dailyNotes = (_b = (_a = app.internalPlugins) == null ? void 0 : _a.getPluginById) == null ? void 0 : _b.call(_a, "daily-notes");
+  const folder = ((_e = (_d = (_c = dailyNotes == null ? void 0 : dailyNotes.instance) == null ? void 0 : _c.options) == null ? void 0 : _d.folder) != null ? _e : "").trim();
+  return folder ? (0, import_obsidian.normalizePath)(folder) : "";
+}
+async function createNoteFileForDate(app, date, plannerHeading, folderSetting) {
   const format = getDailyNoteFormat(app);
   const filename = date.format(format) + ".md";
-  const dailyNotes = (_b = (_a = app.internalPlugins) == null ? void 0 : _a.getPluginById) == null ? void 0 : _b.call(_a, "daily-notes");
-  const configuredFolder = ((_e = (_d = (_c = dailyNotes == null ? void 0 : dailyNotes.instance) == null ? void 0 : _c.options) == null ? void 0 : _d.folder) != null ? _e : "").trim();
-  const calendarFolder = app.vault.getAbstractFileByPath("Calendar");
-  let targetFolder = configuredFolder;
-  if (calendarFolder) {
-    targetFolder = `Calendar/${date.format("MMMM")}`;
-  }
+  const targetFolder = newNoteFolder(app, date, folderSetting);
   if (targetFolder && !app.vault.getAbstractFileByPath(targetFolder)) {
     await app.vault.createFolder(targetFolder).catch(() => {
     });
@@ -180,10 +183,10 @@ async function loadDay(app, date, heading) {
   const { tasks } = parsePlannerTasks(content, heading);
   return { file, tasks };
 }
-async function ensureNoteWithHeading(app, date, heading) {
+async function ensureNoteWithHeading(app, date, heading, folderSetting) {
   let file = findNoteFileForDate(app, date);
   if (!file) {
-    return createNoteFileForDate(app, date, heading);
+    return createNoteFileForDate(app, date, heading, folderSetting);
   }
   const data = await app.vault.read(file);
   const { headingFound } = parsePlannerTasks(data, heading);
@@ -598,7 +601,7 @@ var AgendaView = class extends import_obsidian.ItemView {
     const marker = `- [ ] ${startStr} - ${endStr} `;
     let file;
     try {
-      file = await ensureNoteWithHeading(this.app, noteDate, plannerHeading);
+      file = await ensureNoteWithHeading(this.app, noteDate, plannerHeading, this.plugin.settings.newNoteFolder);
     } catch (e) {
       new import_obsidian.Notice(`Could not create note: ${e}`);
       return;
@@ -810,7 +813,7 @@ var AgendaView = class extends import_obsidian.ItemView {
     }
     let target;
     try {
-      target = await ensureNoteWithHeading(this.app, targetDate, plannerHeading);
+      target = await ensureNoteWithHeading(this.app, targetDate, plannerHeading, this.plugin.settings.newNoteFolder);
     } catch (e) {
       new import_obsidian.Notice(`Could not create note: ${e}`);
       this.render();
@@ -849,17 +852,17 @@ var AgendaPlugin = class extends import_obsidian.Plugin {
     });
     this.addCommand({
       id: "open-my-agenda",
-      name: "Open My Agenda",
+      name: "Open",
       callback: () => this.activateView()
     });
     this.addCommand({
       id: "my-agenda-show-week",
-      name: "My Agenda: Show week view",
+      name: "Show week view",
       callback: () => this.activateView("week")
     });
     this.addCommand({
       id: "my-agenda-show-month",
-      name: "My Agenda: Show month view",
+      name: "Show month view",
       callback: () => this.activateView("month")
     });
     this.addSettingTab(new AgendaSettingTab(this.app, this));
@@ -900,6 +903,8 @@ var AgendaPlugin = class extends import_obsidian.Plugin {
     const s = this.settings;
     s.startHour = Math.max(0, Math.min(23, Math.round(Number(s.startHour) || 0)));
     s.endHour = Math.max(s.startHour + 1, Math.min(s.startHour + 24, Math.round(Number(s.endHour) || 24)));
+    if (typeof s.newNoteFolder !== "string")
+      s.newNoteFolder = "";
     s.colorRules = Array.isArray(raw.colorRules) ? raw.colorRules.filter((r) => r && typeof r.match === "string" && typeof r.color === "string") : [];
     const loose = this.settings;
     for (const k of ["checklistDate", "checklistDone", "aiModel", "aiUrl"])
@@ -920,6 +925,12 @@ var AgendaSettingTab = class extends import_obsidian.PluginSettingTab {
     new import_obsidian.Setting(containerEl).setName("Planner heading").setDesc('The Markdown heading under which timed tasks are read, e.g. "# Day planner".').addText(
       (text) => text.setValue(this.plugin.settings.plannerHeading).onChange(async (value) => {
         this.plugin.settings.plannerHeading = value || DEFAULT_SETTINGS.plannerHeading;
+        await this.plugin.saveSettings();
+      })
+    );
+    new import_obsidian.Setting(containerEl).setName("New notes folder").setDesc(`Where a day's note is created when you add its first task. Put a date format in braces to sort by date, e.g. "Journal/{YYYY}/{MMMM}". Leave empty to use the Daily Notes folder.`).addText(
+      (text) => text.setPlaceholder("Daily Notes folder").setValue(this.plugin.settings.newNoteFolder).onChange(async (value) => {
+        this.plugin.settings.newNoteFolder = value.trim();
         await this.plugin.saveSettings();
       })
     );

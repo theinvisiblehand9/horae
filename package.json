@@ -1,7 +1,7 @@
 {
   "name": "my-agenda",
   "version": "0.5.0",
-  "description": "Local reimplementation: Week/Month agenda views with draggable timelines, click-to-create tasks inline, reading timed checkbox tasks from daily notes.",
+  "description": "A week and month planner for the timed tasks in your daily notes, with your own hours and colours.",
   "main": "main.js",
   "scripts": {
     "dev": "node esbuild.config.mjs watch",

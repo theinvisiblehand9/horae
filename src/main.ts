@@ -8,6 +8,7 @@ import {
 	TFile,
 	WorkspaceLeaf,
 	moment,
+	normalizePath,
 	setIcon,
 } from 'obsidian';
 
@@ -21,6 +22,8 @@ const REFRESH_DEBOUNCE_MS = 400;
 
 interface AgendaSettings {
 	plannerHeading: string;
+	// Where new daily notes go; {…} is a date format. Empty = the Daily Notes folder.
+	newNoteFolder: string;
 	startHour: number;
 	// Past 24 the day runs on after midnight (27 = 3:00 the next morning).
 	// Tasks after midnight live in the next day's note, at their real time.
@@ -49,6 +52,7 @@ interface ChecklistItem {
 
 const DEFAULT_SETTINGS: AgendaSettings = {
 	plannerHeading: 'Day planner',
+	newNoteFolder: '',
 	startHour: 6,
 	endHour: 24,
 	snapMinutes: 10,
@@ -205,9 +209,8 @@ function parsePlannerTasks(
 	return { tasks, headingFound: true, headingIdx, headingLevel };
 }
 
-// Resolves a given day's daily note the way this vault actually stores them:
-// filename comes from the core Daily Notes format, but the file may live
-// in any subfolder (e.g. Calendar/<Month>/) rather than one fixed folder.
+// A day's note is found by the core Daily Notes filename format, wherever it
+// lives in the vault, so notes sorted into subfolders are still found.
 function getDailyNoteFormat(app: App): string {
 	const dailyNotes = (app as any).internalPlugins?.getPluginById?.('daily-notes');
 	return dailyNotes?.instance?.options?.format || 'YYYY-MM-DD';
@@ -221,18 +224,21 @@ function findNoteFileForDate(app: App, date: Moment): TFile | null {
 	return match ?? null;
 }
 
-async function createNoteFileForDate(app: App, date: Moment, plannerHeading: string): Promise<TFile> {
+// The folder for a new note: the "New notes folder" setting, where {…} holds
+// a date format ("Journal/{YYYY}/{MMMM}" -> Journal/2026/November), or else
+// the core Daily Notes folder.
+function newNoteFolder(app: App, date: Moment, setting: string): string {
+	const custom = setting.trim();
+	if (custom) return normalizePath(custom.replace(/\{([^}]+)\}/g, (_, f: string) => date.format(f)));
+	const dailyNotes = (app as any).internalPlugins?.getPluginById?.('daily-notes');
+	const folder: string = (dailyNotes?.instance?.options?.folder ?? '').trim();
+	return folder ? normalizePath(folder) : '';
+}
+
+async function createNoteFileForDate(app: App, date: Moment, plannerHeading: string, folderSetting: string): Promise<TFile> {
 	const format = getDailyNoteFormat(app);
 	const filename = date.format(format) + '.md';
-	const dailyNotes = (app as any).internalPlugins?.getPluginById?.('daily-notes');
-	const configuredFolder: string = (dailyNotes?.instance?.options?.folder ?? '').trim();
-
-	// Mirror this vault's existing convention: Calendar/<Month Name>/<file>.
-	const calendarFolder = app.vault.getAbstractFileByPath('Calendar');
-	let targetFolder = configuredFolder;
-	if (calendarFolder) {
-		targetFolder = `Calendar/${date.format('MMMM')}`;
-	}
+	const targetFolder = newNoteFolder(app, date, folderSetting);
 
 	if (targetFolder && !app.vault.getAbstractFileByPath(targetFolder)) {
 		await app.vault.createFolder(targetFolder).catch(() => {});
@@ -256,10 +262,10 @@ async function loadDay(
 }
 
 // Ensures a note exists for the date and has the planner heading, creating either as needed.
-async function ensureNoteWithHeading(app: App, date: Moment, heading: string): Promise<TFile> {
+async function ensureNoteWithHeading(app: App, date: Moment, heading: string, folderSetting: string): Promise<TFile> {
 	let file = findNoteFileForDate(app, date);
 	if (!file) {
-		return createNoteFileForDate(app, date, heading);
+		return createNoteFileForDate(app, date, heading, folderSetting);
 	}
 	const data = await app.vault.read(file);
 	const { headingFound } = parsePlannerTasks(data, heading);
@@ -723,7 +729,7 @@ class AgendaView extends ItemView {
 
 		let file: TFile;
 		try {
-			file = await ensureNoteWithHeading(this.app, noteDate, plannerHeading);
+			file = await ensureNoteWithHeading(this.app, noteDate, plannerHeading, this.plugin.settings.newNoteFolder);
 		} catch (e) {
 			new Notice(`Could not create note: ${e}`);
 			return;
@@ -951,7 +957,7 @@ class AgendaView extends ItemView {
 		}
 		let target: TFile;
 		try {
-			target = await ensureNoteWithHeading(this.app, targetDate, plannerHeading);
+			target = await ensureNoteWithHeading(this.app, targetDate, plannerHeading, this.plugin.settings.newNoteFolder);
 		} catch (e) {
 			new Notice(`Could not create note: ${e}`);
 			this.render();
@@ -999,18 +1005,18 @@ export default class AgendaPlugin extends Plugin implements AgendaPluginInterfac
 
 		this.addCommand({
 			id: 'open-my-agenda',
-			name: 'Open My Agenda',
+			name: 'Open',
 			callback: () => this.activateView(),
 		});
 
 		this.addCommand({
 			id: 'my-agenda-show-week',
-			name: 'My Agenda: Show week view',
+			name: 'Show week view',
 			callback: () => this.activateView('week'),
 		});
 		this.addCommand({
 			id: 'my-agenda-show-month',
-			name: 'My Agenda: Show month view',
+			name: 'Show month view',
 			callback: () => this.activateView('month'),
 		});
 
@@ -1055,6 +1061,7 @@ export default class AgendaPlugin extends Plugin implements AgendaPluginInterfac
 		const s = this.settings;
 		s.startHour = Math.max(0, Math.min(23, Math.round(Number(s.startHour) || 0)));
 		s.endHour = Math.max(s.startHour + 1, Math.min(s.startHour + 24, Math.round(Number(s.endHour) || 24)));
+		if (typeof s.newNoteFolder !== 'string') s.newNoteFolder = '';
 		s.colorRules = Array.isArray(raw.colorRules)
 			? (raw.colorRules as ColorRule[]).filter((r) => r && typeof r.match === 'string' && typeof r.color === 'string')
 			: [];
@@ -1088,6 +1095,19 @@ class AgendaSettingTab extends PluginSettingTab {
 					this.plugin.settings.plannerHeading = value || DEFAULT_SETTINGS.plannerHeading;
 					await this.plugin.saveSettings();
 				})
+			);
+
+		new Setting(containerEl)
+			.setName('New notes folder')
+			.setDesc('Where a day\'s note is created when you add its first task. Put a date format in braces to sort by date, e.g. "Journal/{YYYY}/{MMMM}". Leave empty to use the Daily Notes folder.')
+			.addText((text) =>
+				text
+					.setPlaceholder('Daily Notes folder')
+					.setValue(this.plugin.settings.newNoteFolder)
+					.onChange(async (value) => {
+						this.plugin.settings.newNoteFolder = value.trim();
+						await this.plugin.saveSettings();
+					})
 			);
 
 		const st = this.plugin.settings;

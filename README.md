@@ -1,50 +1,59 @@
 # My Agenda
 
-A local reimplementation of the core loop of the "Day Planner" community plugin: reads timed checkbox tasks from your daily notes and renders them as a draggable Week/Month timeline in the sidebar.
+A week and month planner for Obsidian, built on the daily notes you already keep. Your schedule is plain Markdown tasks in each day's note; My Agenda lays them out as a calendar you can click, drag and colour.
 
 ## Features
 
-- **Week view** — seven interactive timeline columns (Monday–Sunday) side by side, each with an hour grid, a "now" line on today, and fully draggable/resizable task blocks.
-- **Month view** — a 6-week calendar grid with a done/total badge per day; click a day to jump into Week view centered on it.
-- **Click-to-create** — click any empty spot on a Week timeline, type, and it creates a new timed task right there, no need to leave the sidebar.
-- **Drag to move / resize** — drag a task block to shift its time, or drag the bottom handle to resize just the end time.
-- **Sticky headers** — the day/date header row and hour-label gutter stay pinned while you scroll.
-- **Your own hours** — the day can start and end whenever you like, including past midnight for night owls (e.g. 10:00 until 3:00 the next morning). Tasks after midnight are saved in the next day's note at their real time, and you can drag a task across midnight.
-- **Colours** — give a word or `#tag` a colour, and every task that mentions it takes that colour, in the week timeline and on the month dots.
-- **Live refresh** — the view updates automatically whenever the underlying notes change on disk.
+- **Week view.** Seven days side by side on a timeline, with a red line at the current time. Click an empty spot to add a task there, drag a task to move it, or drag its bottom edge to change when it ends. Each day shows how many of its tasks are done.
+- **Month view.** The whole month at a glance, with a dot for every task, filled once it's done. Click a day to pick it, and click it again to open its week.
+- **Your own hours.** The day starts and ends when you choose, and it can run past midnight: an early riser might plan 6:00 to 22:00, a night owl 11:00 until 3:00 the next morning. Tasks after midnight are saved in the next day's note at their real time, and you can drag a task across midnight.
+- **Colours.** Give a word or a `#tag` a colour, and every task that mentions it takes that colour, in the timeline and on the month dots.
+- **Daily checklist.** A short list of things you do every day, under the month view, ticked off day by day. Past days keep their ticks.
+- **Always up to date.** Edit a note by hand and the agenda redraws itself.
+- Follows your theme, light or dark, and your accent colour.
 
-## On-disk format
+## How tasks are stored
 
-Tasks are read from a heading (default `# Day planner`) in your daily notes, in the format:
+Tasks are ordinary checkboxes with a time range, under a heading in each day's note (`# Day planner` by default):
 
-```
+```markdown
 # Day planner
 
-- [x] 10:00 - 11:00 Stretch/meditate
-- [ ] 11:00 - 11:30 call the health insurance place
+- [x] 08:00 - 09:00 Run
+- [ ] 10:30 - 12:00 Write #work
+- [ ] 23:00 - 00:30 Read
 ```
 
-Notes are located by matching your vault's configured Daily Notes filename format against markdown files anywhere in the vault (not a single fixed folder).
+Nothing is hidden in a database, so your plan stays readable and editable without the plugin. The format is the same as the Day Planner plugin's, so notes written for it show up here too.
 
-## Installation
-
-1. Clone or download this repo into your vault's `.obsidian/plugins/my-agenda/` folder.
-2. Run `npm install && node esbuild.config.mjs` to produce `main.js` (or use the one already committed here).
-3. Enable **My Agenda** in Obsidian's Community Plugins settings.
+Daily notes are found by your **Daily notes** filename format, wherever they sit in the vault.
 
 ## Settings
 
-- **Planner heading** — heading text to match (default `Day planner`).
-- **Day starts at / Day ends at** — the hours the week timeline shows (default 6:00 to midnight). The end can be up to 24 hours after the start, so it can run past midnight.
-- **Snap increment** — minutes to snap drag/resize/click-to-create to (default 10).
-- **Default task duration** — length of a newly click-created task (default 30 min).
-- **Colours** — rules pairing a word or `#tag` with a colour. Words match whole words, any case (`gym` matches "Gym session" but not "gymnastics"); tags match exactly. The first matching rule wins.
+- **Planner heading.** The heading the tasks sit under. Default: `Day planner`.
+- **New notes folder.** Where a day's note is created when you add its first task. A date format in braces sorts notes by date, e.g. `Journal/{YYYY}/{MMMM}` → `Journal/2026/November`. Empty uses the Daily notes folder.
+- **Day starts at / Day ends at.** The hours the week view shows. Default: 6:00 to midnight. The end can be up to 24 hours after the start.
+- **Snap increment.** Clicking and dragging snap to this many minutes. Default: 10.
+- **Default task duration.** How long a new task is. Default: 30 minutes.
+- **Colours.** Pairs of a word or `#tag` and a colour. Words match whole words in any case (`gym` matches "Gym session" but not "gymnastics"); tags match exactly. If a task matches several, the first one wins.
 
-## Development
+## Commands
+
+- **My Agenda: Open**
+- **My Agenda: Show week view**
+- **My Agenda: Show month view**
+
+## Install by hand
+
+Copy `main.js`, `manifest.json` and `styles.css` from the latest release into `<your vault>/.obsidian/plugins/my-agenda/`, then turn on My Agenda in **Settings → Community plugins**.
+
+## Build
 
 ```
 npm install
-node esbuild.config.mjs
+npm run build
 ```
 
-Reload Obsidian (or use the Hot Reload plugin) to pick up changes to `main.js`.
+## License
+
+MIT
