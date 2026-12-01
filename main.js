@@ -149,9 +149,9 @@ function getDailyNoteFormat(app) {
   return ((_d = (_c = dailyNotes == null ? void 0 : dailyNotes.instance) == null ? void 0 : _c.options) == null ? void 0 : _d.format) || "YYYY-MM-DD";
 }
 function findNoteFileForDate(app, date) {
-  const expectedBasename = date.format(getDailyNoteFormat(app));
-  const match = app.vault.getMarkdownFiles().find((f) => f.basename === expectedBasename);
-  return match != null ? match : null;
+  const name = date.format(getDailyNoteFormat(app));
+  const file = app.metadataCache.getFirstLinkpathDest(name, "");
+  return file && file.extension === "md" ? file : null;
 }
 function newNoteFolder(app, date, setting) {
   var _a, _b, _c, _d, _e;

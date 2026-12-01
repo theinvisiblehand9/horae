@@ -216,12 +216,12 @@ function getDailyNoteFormat(app: App): string {
 	return dailyNotes?.instance?.options?.format || 'YYYY-MM-DD';
 }
 
+// Looks the note up by name the way Obsidian resolves a [[link]], so it's
+// found in any folder without listing every file in the vault.
 function findNoteFileForDate(app: App, date: Moment): TFile | null {
-	const expectedBasename = date.format(getDailyNoteFormat(app));
-	const match = app.vault
-		.getMarkdownFiles()
-		.find((f) => f.basename === expectedBasename);
-	return match ?? null;
+	const name = date.format(getDailyNoteFormat(app));
+	const file = app.metadataCache.getFirstLinkpathDest(name, '');
+	return file && file.extension === 'md' ? file : null;
 }
 
 // The folder for a new note: the "New notes folder" setting, where {…} holds
