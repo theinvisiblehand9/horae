@@ -23,8 +23,62 @@ __export(main_exports, {
   default: () => HoraePlugin
 });
 module.exports = __toCommonJS(main_exports);
+var import_obsidian2 = require("obsidian");
+
+// src/settings-compat.ts
 var import_obsidian = require("obsidian");
-var moment = import_obsidian.moment;
+function isVisible(visible) {
+  return typeof visible === "function" ? visible() : visible !== false;
+}
+function renderDefinitions(containerEl, items) {
+  var _a;
+  for (const item of items) {
+    if (!isVisible(item.visible))
+      continue;
+    if ("type" in item && (item.type === "group" || item.type === "list")) {
+      if (item.heading)
+        new import_obsidian.Setting(containerEl).setName(item.heading).setHeading();
+      const children = (_a = item.items) != null ? _a : [];
+      children.forEach((child, index) => {
+        if (!isVisible(child.visible) || !("name" in child))
+          return;
+        const setting = new import_obsidian.Setting(containerEl);
+        if (child.name)
+          setting.setName(child.name);
+        if (child.desc)
+          setting.setDesc(child.desc);
+        if ("render" in child && child.render)
+          child.render(setting, void 0);
+        if (item.type === "list" && "onDelete" in item && item.onDelete) {
+          const onDelete = item.onDelete;
+          setting.addExtraButton(
+            (button) => button.setIcon("trash-2").setTooltip("Remove").onClick(() => onDelete(index))
+          );
+        }
+      });
+      if (item.type === "list" && children.length === 0 && "emptyState" in item && item.emptyState) {
+        new import_obsidian.Setting(containerEl).setDesc(item.emptyState);
+      }
+      if (item.type === "list" && "addItem" in item && item.addItem) {
+        const add = item.addItem;
+        new import_obsidian.Setting(containerEl).addButton(
+          (button) => button.setButtonText(add.name).onClick(() => add.action(button.buttonEl))
+        );
+      }
+      continue;
+    }
+    if ("render" in item && item.render) {
+      const setting = new import_obsidian.Setting(containerEl);
+      setting.setName(item.name);
+      if (item.desc)
+        setting.setDesc(item.desc);
+      item.render(setting, void 0);
+    }
+  }
+}
+
+// src/main.ts
+var moment = import_obsidian2.moment;
 var VIEW_TYPE = "horae-view";
 var PIXELS_PER_MINUTE = 2;
 var MIN_BLOCK_HEIGHT = 16;
@@ -161,9 +215,9 @@ function newNoteFolder(app, date, setting) {
   var _a;
   const custom = setting.trim();
   if (custom)
-    return (0, import_obsidian.normalizePath)(custom.replace(/\{([^}]+)\}/g, (_, f) => date.format(f)));
+    return (0, import_obsidian2.normalizePath)(custom.replace(/\{([^}]+)\}/g, (_, f) => date.format(f)));
   const folder = ((_a = dailyNotesOptions(app).folder) != null ? _a : "").trim();
-  return folder ? (0, import_obsidian.normalizePath)(folder) : "";
+  return folder ? (0, import_obsidian2.normalizePath)(folder) : "";
 }
 async function createNoteFileForDate(app, date, plannerHeading, folderSetting) {
   const format = getDailyNoteFormat(app);
@@ -217,7 +271,7 @@ function findInsertionIndex(lines, heading) {
   }
   return lastIdx + 1;
 }
-var HoraeView = class extends import_obsidian.ItemView {
+var HoraeView = class extends import_obsidian2.ItemView {
   constructor(leaf, plugin) {
     super(leaf);
     this.viewMode = "week";
@@ -251,7 +305,7 @@ var HoraeView = class extends import_obsidian.ItemView {
     this.dateLabelEl = titleRow.createDiv({ cls: "dp-date-label" });
     const nav = titleRow.createDiv({ cls: "dp-nav" });
     const prevBtn = nav.createEl("button", { cls: "dp-nav-btn", attr: { "aria-label": "Previous" } });
-    (0, import_obsidian.setIcon)(prevBtn, "chevron-left");
+    (0, import_obsidian2.setIcon)(prevBtn, "chevron-left");
     prevBtn.addEventListener("click", () => {
       this.targetDate = this.targetDate.clone().subtract(1, this.viewMode);
       void this.render("back");
@@ -265,7 +319,7 @@ var HoraeView = class extends import_obsidian.ItemView {
       this.renderChecklist();
     });
     const nextBtn = nav.createEl("button", { cls: "dp-nav-btn", attr: { "aria-label": "Next" } });
-    (0, import_obsidian.setIcon)(nextBtn, "chevron-right");
+    (0, import_obsidian2.setIcon)(nextBtn, "chevron-right");
     nextBtn.addEventListener("click", () => {
       this.targetDate = this.targetDate.clone().add(1, this.viewMode);
       void this.render("forward");
@@ -507,10 +561,10 @@ var HoraeView = class extends import_obsidian.ItemView {
       const check = row.createEl("button", { cls: "dp-cl-check", attr: { "aria-label": isDone ? "Untick" : "Tick" } });
       if (isFuture)
         check.disabled = true;
-      (0, import_obsidian.setIcon)(check, "check");
+      (0, import_obsidian2.setIcon)(check, "check");
       const text = row.createDiv({ cls: "dp-cl-text", text: item.text, attr: { title: "Double-click to rename" } });
       const remove = row.createEl("button", { cls: "dp-cl-remove", attr: { "aria-label": "Remove" } });
-      (0, import_obsidian.setIcon)(remove, "x");
+      (0, import_obsidian2.setIcon)(remove, "x");
       check.addEventListener("click", () => void (async () => {
         if (isFuture)
           return;
@@ -565,7 +619,7 @@ var HoraeView = class extends import_obsidian.ItemView {
     }
     const addRow = list.createDiv({ cls: "dp-cl-row dp-cl-add" });
     const plus = addRow.createDiv({ cls: "dp-cl-plus" });
-    (0, import_obsidian.setIcon)(plus, "plus");
+    (0, import_obsidian2.setIcon)(plus, "plus");
     const input = addRow.createEl("input", {
       type: "text",
       cls: "dp-cl-input",
@@ -606,7 +660,7 @@ var HoraeView = class extends import_obsidian.ItemView {
     try {
       file = await ensureNoteWithHeading(this.app, noteDate, plannerHeading, this.plugin.settings.newNoteFolder);
     } catch (e) {
-      new import_obsidian.Notice(`Could not create note: ${e}`);
+      new import_obsidian2.Notice(`Could not create note: ${e}`);
       return;
     }
     this.editingInline = true;
@@ -808,7 +862,7 @@ var HoraeView = class extends import_obsidian.ItemView {
     const data = await this.app.vault.read(file);
     const lines = data.split("\n");
     if (lines[task.line] !== task.raw) {
-      new import_obsidian.Notice("Horae: the note changed elsewhere, so it was refreshed instead of saved.");
+      new import_obsidian2.Notice("Horae: the note changed elsewhere, so it was refreshed instead of saved.");
       void this.render();
       return;
     }
@@ -816,7 +870,7 @@ var HoraeView = class extends import_obsidian.ItemView {
     try {
       target = await ensureNoteWithHeading(this.app, targetDate, plannerHeading, this.plugin.settings.newNoteFolder);
     } catch (e) {
-      new import_obsidian.Notice(`Could not create note: ${e}`);
+      new import_obsidian2.Notice(`Could not create note: ${e}`);
       void this.render();
       return;
     }
@@ -831,7 +885,7 @@ var HoraeView = class extends import_obsidian.ItemView {
     const data = await this.app.vault.read(file);
     const lines = data.split("\n");
     if (lines[task.line] !== task.raw) {
-      new import_obsidian.Notice("Horae: the note changed elsewhere, so it was refreshed instead of saved.");
+      new import_obsidian2.Notice("Horae: the note changed elsewhere, so it was refreshed instead of saved.");
       void this.render();
       return;
     }
@@ -840,7 +894,7 @@ var HoraeView = class extends import_obsidian.ItemView {
     await this.app.vault.modify(file, lines.join("\n"));
   }
 };
-var HoraePlugin = class extends import_obsidian.Plugin {
+var HoraePlugin = class extends import_obsidian2.Plugin {
   constructor() {
     super(...arguments);
     this.settings = DEFAULT_SETTINGS;
@@ -915,92 +969,158 @@ var HoraePlugin = class extends import_obsidian.Plugin {
     await this.saveData(this.settings);
   }
 };
-var HoraeSettingTab = class extends import_obsidian.PluginSettingTab {
+var HoraeSettingTab = class extends import_obsidian2.PluginSettingTab {
   constructor(app, plugin) {
     super(app, plugin);
     this.plugin = plugin;
   }
-  display() {
-    const { containerEl } = this;
-    containerEl.empty();
-    new import_obsidian.Setting(containerEl).setName("Planner heading").setDesc('The Markdown heading under which timed tasks are read, e.g. "# Day planner".').addText(
-      (text) => text.setValue(this.plugin.settings.plannerHeading).onChange(async (value) => {
-        this.plugin.settings.plannerHeading = value || DEFAULT_SETTINGS.plannerHeading;
-        await this.plugin.saveSettings();
-      })
-    );
-    new import_obsidian.Setting(containerEl).setName("New notes folder").setDesc(`Where a day's note is created when you add its first task. Put a date format in braces to sort by date, e.g. "Journal/{YYYY}/{MMMM}". Leave empty to use the Daily Notes folder.`).addText(
-      (text) => text.setPlaceholder("Daily Notes folder").setValue(this.plugin.settings.newNoteFolder).onChange(async (value) => {
-        this.plugin.settings.newNoteFolder = value.trim();
-        await this.plugin.saveSettings();
-      })
-    );
+  // Obsidian 1.13+ draws the tab from these and lists them in settings search.
+  getSettingDefinitions() {
     const st = this.plugin.settings;
-    const startOptions = {};
-    for (let h = 0; h <= 23; h++)
-      startOptions[String(h)] = hourLabel(h);
-    new import_obsidian.Setting(containerEl).setName("Day starts at").setDesc("The first hour the week timeline shows.").addDropdown(
-      (dropdown) => dropdown.addOptions(startOptions).setValue(String(st.startHour)).onChange(async (value) => {
-        st.startHour = Number(value);
-        st.endHour = Math.max(st.startHour + 1, Math.min(st.startHour + 24, st.endHour));
-        await this.plugin.saveSettings();
-        this.plugin.refreshViews();
-        this.display();
-      })
-    );
-    const endOptions = {};
-    for (let h = st.startHour + 1; h <= st.startHour + 24; h++)
-      endOptions[String(h)] = hourLabel(h);
-    new import_obsidian.Setting(containerEl).setName("Day ends at").setDesc("The last hour shown. It can run past midnight if you stay up late; tasks after midnight are saved in the next day's note.").addDropdown(
-      (dropdown) => dropdown.addOptions(endOptions).setValue(String(st.endHour)).onChange(async (value) => {
-        st.endHour = Number(value);
-        await this.plugin.saveSettings();
-        this.plugin.refreshViews();
-      })
-    );
-    new import_obsidian.Setting(containerEl).setName("Snap increment (minutes)").setDesc("Dragging, resizing, or clicking to create a task snaps to this many minutes.").addDropdown(
-      (dropdown) => dropdown.addOptions({ "5": "5", "10": "10", "15": "15", "30": "30" }).setValue(String(this.plugin.settings.snapMinutes)).onChange(async (value) => {
-        this.plugin.settings.snapMinutes = Number(value);
-        await this.plugin.saveSettings();
-      })
-    );
-    new import_obsidian.Setting(containerEl).setName("Default task duration (minutes)").setDesc("How long a new task is when created by clicking an empty spot on the week timeline.").addDropdown(
-      (dropdown) => dropdown.addOptions({ "15": "15", "30": "30", "45": "45", "60": "60" }).setValue(String(this.plugin.settings.defaultDurationMinutes)).onChange(async (value) => {
-        this.plugin.settings.defaultDurationMinutes = Number(value);
-        await this.plugin.saveSettings();
-      })
-    );
-    new import_obsidian.Setting(containerEl).setName("Colours").setDesc('Tasks that mention a word or #tag take its colour, e.g. "gym" or "#work". The first rule that matches wins.').setHeading();
-    const save = async () => {
+    const saveAndRefresh = async () => {
       await this.plugin.saveSettings();
       this.plugin.refreshViews();
     };
-    st.colorRules.forEach((rule, i) => {
-      new import_obsidian.Setting(containerEl).addText(
-        (text) => text.setPlaceholder("word or #tag").setValue(rule.match).onChange(async (value) => {
-          rule.match = value;
-          await save();
-        })
-      ).addColorPicker(
-        (picker) => picker.setValue(rule.color).onChange(async (value) => {
-          rule.color = value;
-          await save();
-        })
-      ).addExtraButton(
-        (button) => button.setIcon("trash-2").setTooltip("Remove").onClick(async () => {
-          st.colorRules.splice(i, 1);
-          await save();
-          this.display();
-        })
-      );
-    });
+    const startOptions = {};
+    for (let h = 0; h <= 23; h++)
+      startOptions[String(h)] = hourLabel(h);
+    const endOptions = {};
+    for (let h = st.startHour + 1; h <= st.startHour + 24; h++)
+      endOptions[String(h)] = hourLabel(h);
     const PALETTE = ["#e5484d", "#f76b15", "#ffc53d", "#46a758", "#12a594", "#0090ff", "#8e4ec6", "#d6409f"];
-    new import_obsidian.Setting(containerEl).addButton(
-      (button) => button.setButtonText("Add colour").onClick(async () => {
-        st.colorRules.push({ match: "", color: PALETTE[st.colorRules.length % PALETTE.length] });
-        await this.plugin.saveSettings();
-        this.display();
-      })
-    );
+    return [
+      {
+        name: "Planner heading",
+        desc: 'The Markdown heading under which timed tasks are read, e.g. "# Day planner".',
+        render: (setting) => {
+          setting.addText(
+            (text) => text.setValue(st.plannerHeading).onChange(async (value) => {
+              st.plannerHeading = value || DEFAULT_SETTINGS.plannerHeading;
+              await this.plugin.saveSettings();
+            })
+          );
+        }
+      },
+      {
+        name: "New notes folder",
+        desc: `Where a day's note is created when you add its first task. Put a date format in braces to sort by date, e.g. "Journal/{YYYY}/{MMMM}". Leave empty to use the Daily Notes folder.`,
+        aliases: ["daily notes", "folder"],
+        render: (setting) => {
+          setting.addText(
+            (text) => text.setPlaceholder("Daily Notes folder").setValue(st.newNoteFolder).onChange(async (value) => {
+              st.newNoteFolder = value.trim();
+              await this.plugin.saveSettings();
+            })
+          );
+        }
+      },
+      {
+        name: "Day starts at",
+        desc: "The first hour the week timeline shows.",
+        aliases: ["hours", "wake", "morning"],
+        render: (setting) => {
+          setting.addDropdown(
+            (dropdown) => dropdown.addOptions(startOptions).setValue(String(st.startHour)).onChange(async (value) => {
+              st.startHour = Number(value);
+              st.endHour = Math.max(st.startHour + 1, Math.min(st.startHour + 24, st.endHour));
+              await saveAndRefresh();
+              this.redraw();
+            })
+          );
+        }
+      },
+      {
+        name: "Day ends at",
+        desc: "The last hour shown. It can run past midnight if you stay up late; tasks after midnight are saved in the next day's note.",
+        aliases: ["hours", "sleep", "night", "midnight"],
+        render: (setting) => {
+          setting.addDropdown(
+            (dropdown) => dropdown.addOptions(endOptions).setValue(String(st.endHour)).onChange(async (value) => {
+              st.endHour = Number(value);
+              await saveAndRefresh();
+            })
+          );
+        }
+      },
+      {
+        name: "Snap increment (minutes)",
+        desc: "Dragging, resizing, or clicking to create a task snaps to this many minutes.",
+        render: (setting) => {
+          setting.addDropdown(
+            (dropdown) => dropdown.addOptions({ "5": "5", "10": "10", "15": "15", "30": "30" }).setValue(String(st.snapMinutes)).onChange(async (value) => {
+              st.snapMinutes = Number(value);
+              await this.plugin.saveSettings();
+            })
+          );
+        }
+      },
+      {
+        name: "Default task duration (minutes)",
+        desc: "How long a new task is when created by clicking an empty spot on the week timeline.",
+        render: (setting) => {
+          setting.addDropdown(
+            (dropdown) => dropdown.addOptions({ "15": "15", "30": "30", "45": "45", "60": "60" }).setValue(String(st.defaultDurationMinutes)).onChange(async (value) => {
+              st.defaultDurationMinutes = Number(value);
+              await this.plugin.saveSettings();
+            })
+          );
+        }
+      },
+      {
+        type: "group",
+        heading: "Colours",
+        items: [
+          {
+            name: "Colour rules",
+            desc: 'Tasks that mention a word or #tag take its colour, e.g. "gym" or "#work". The first rule that matches wins.',
+            aliases: ["colour", "color", "tag"]
+          }
+        ]
+      },
+      {
+        type: "list",
+        emptyState: "No colours yet.",
+        items: st.colorRules.map((rule) => ({
+          name: rule.match || "New colour",
+          searchable: false,
+          render: (setting) => {
+            setting.addText(
+              (text) => text.setPlaceholder("word or #tag").setValue(rule.match).onChange(async (value) => {
+                rule.match = value;
+                await saveAndRefresh();
+              })
+            ).addColorPicker(
+              (picker) => picker.setValue(rule.color).onChange(async (value) => {
+                rule.color = value;
+                await saveAndRefresh();
+              })
+            );
+          }
+        })),
+        onDelete: (index) => {
+          st.colorRules.splice(index, 1);
+          void saveAndRefresh().then(() => this.redraw());
+        },
+        addItem: {
+          name: "Add colour",
+          action: () => {
+            st.colorRules.push({ match: "", color: PALETTE[st.colorRules.length % PALETTE.length] });
+            void this.plugin.saveSettings().then(() => this.redraw());
+          }
+        }
+      }
+    ];
+  }
+  // Redraw after a change that adds, removes or reshapes settings.
+  redraw() {
+    if ((0, import_obsidian2.requireApiVersion)("1.13.0"))
+      this.update();
+    else
+      this.display();
+  }
+  // For Obsidian before 1.13, which calls display() instead.
+  display() {
+    this.containerEl.empty();
+    renderDefinitions(this.containerEl, this.getSettingDefinitions());
   }
 };

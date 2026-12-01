@@ -9,8 +9,11 @@ import {
 	WorkspaceLeaf,
 	moment as obsidianMoment,
 	normalizePath,
+	requireApiVersion,
 	setIcon,
 } from 'obsidian';
+import type { SettingDefinitionItem } from 'obsidian';
+import { renderDefinitions } from './settings-compat';
 
 // Obsidian bundles moment.js. Its types live in a package Horae doesn't list
 // (the directory's checker bans listing moment), so the few methods used here
@@ -1113,141 +1116,174 @@ class HoraeSettingTab extends PluginSettingTab {
 		this.plugin = plugin;
 	}
 
-	display(): void {
-		const { containerEl } = this;
-		containerEl.empty();
-
-		new Setting(containerEl)
-			.setName('Planner heading')
-			.setDesc('The Markdown heading under which timed tasks are read, e.g. "# Day planner".')
-			.addText((text) =>
-				text.setValue(this.plugin.settings.plannerHeading).onChange(async (value) => {
-					this.plugin.settings.plannerHeading = value || DEFAULT_SETTINGS.plannerHeading;
-					await this.plugin.saveSettings();
-				})
-			);
-
-		new Setting(containerEl)
-			.setName('New notes folder')
-			.setDesc('Where a day\'s note is created when you add its first task. Put a date format in braces to sort by date, e.g. "Journal/{YYYY}/{MMMM}". Leave empty to use the Daily Notes folder.')
-			.addText((text) =>
-				text
-					.setPlaceholder('Daily Notes folder')
-					.setValue(this.plugin.settings.newNoteFolder)
-					.onChange(async (value) => {
-						this.plugin.settings.newNoteFolder = value.trim();
-						await this.plugin.saveSettings();
-					})
-			);
-
+	// Obsidian 1.13+ draws the tab from these and lists them in settings search.
+	getSettingDefinitions(): SettingDefinitionItem[] {
 		const st = this.plugin.settings;
-		const startOptions: Record<string, string> = {};
-		for (let h = 0; h <= 23; h++) startOptions[String(h)] = hourLabel(h);
-		new Setting(containerEl)
-			.setName('Day starts at')
-			.setDesc('The first hour the week timeline shows.')
-			.addDropdown((dropdown) =>
-				dropdown
-					.addOptions(startOptions)
-					.setValue(String(st.startHour))
-					.onChange(async (value) => {
-						st.startHour = Number(value);
-						// Keep the end after the start, and the day at most 24 hours long.
-						st.endHour = Math.max(st.startHour + 1, Math.min(st.startHour + 24, st.endHour));
-						await this.plugin.saveSettings();
-						this.plugin.refreshViews();
-						this.display();
-					})
-			);
-
-		const endOptions: Record<string, string> = {};
-		for (let h = st.startHour + 1; h <= st.startHour + 24; h++) endOptions[String(h)] = hourLabel(h);
-		new Setting(containerEl)
-			.setName('Day ends at')
-			.setDesc('The last hour shown. It can run past midnight if you stay up late; tasks after midnight are saved in the next day\'s note.')
-			.addDropdown((dropdown) =>
-				dropdown
-					.addOptions(endOptions)
-					.setValue(String(st.endHour))
-					.onChange(async (value) => {
-						st.endHour = Number(value);
-						await this.plugin.saveSettings();
-						this.plugin.refreshViews();
-					})
-			);
-
-		new Setting(containerEl)
-			.setName('Snap increment (minutes)')
-			.setDesc('Dragging, resizing, or clicking to create a task snaps to this many minutes.')
-			.addDropdown((dropdown) =>
-				dropdown
-					.addOptions({ '5': '5', '10': '10', '15': '15', '30': '30' })
-					.setValue(String(this.plugin.settings.snapMinutes))
-					.onChange(async (value) => {
-						this.plugin.settings.snapMinutes = Number(value);
-						await this.plugin.saveSettings();
-					})
-			);
-
-		new Setting(containerEl)
-			.setName('Default task duration (minutes)')
-			.setDesc('How long a new task is when created by clicking an empty spot on the week timeline.')
-			.addDropdown((dropdown) =>
-				dropdown
-					.addOptions({ '15': '15', '30': '30', '45': '45', '60': '60' })
-					.setValue(String(this.plugin.settings.defaultDurationMinutes))
-					.onChange(async (value) => {
-						this.plugin.settings.defaultDurationMinutes = Number(value);
-						await this.plugin.saveSettings();
-					})
-			);
-
-		new Setting(containerEl)
-			.setName('Colours')
-			.setDesc('Tasks that mention a word or #tag take its colour, e.g. "gym" or "#work". The first rule that matches wins.')
-			.setHeading();
-
-		const save = async () => {
+		const saveAndRefresh = async () => {
 			await this.plugin.saveSettings();
 			this.plugin.refreshViews();
 		};
-		st.colorRules.forEach((rule, i) => {
-			new Setting(containerEl)
-				.addText((text) =>
-					text
-						.setPlaceholder('word or #tag')
-						.setValue(rule.match)
-						.onChange(async (value) => {
-							rule.match = value;
-							await save();
-						})
-				)
-				.addColorPicker((picker) =>
-					picker.setValue(rule.color).onChange(async (value) => {
-						rule.color = value;
-						await save();
-					})
-				)
-				.addExtraButton((button) =>
-					button
-						.setIcon('trash-2')
-						.setTooltip('Remove')
-						.onClick(async () => {
-							st.colorRules.splice(i, 1);
-							await save();
-							this.display();
-						})
-				);
-		});
-
+		const startOptions: Record<string, string> = {};
+		for (let h = 0; h <= 23; h++) startOptions[String(h)] = hourLabel(h);
+		const endOptions: Record<string, string> = {};
+		for (let h = st.startHour + 1; h <= st.startHour + 24; h++) endOptions[String(h)] = hourLabel(h);
 		// A new rule starts with the next colour of a small palette.
 		const PALETTE = ['#e5484d', '#f76b15', '#ffc53d', '#46a758', '#12a594', '#0090ff', '#8e4ec6', '#d6409f'];
-		new Setting(containerEl).addButton((button) =>
-			button.setButtonText('Add colour').onClick(async () => {
-				st.colorRules.push({ match: '', color: PALETTE[st.colorRules.length % PALETTE.length] });
-				await this.plugin.saveSettings();
-				this.display();
-			})
-		);
+
+		return [
+			{
+				name: 'Planner heading',
+				desc: 'The Markdown heading under which timed tasks are read, e.g. "# Day planner".',
+				render: (setting) => {
+					setting.addText((text) =>
+						text.setValue(st.plannerHeading).onChange(async (value) => {
+							st.plannerHeading = value || DEFAULT_SETTINGS.plannerHeading;
+							await this.plugin.saveSettings();
+						})
+					);
+				},
+			},
+			{
+				name: 'New notes folder',
+				desc: 'Where a day\'s note is created when you add its first task. Put a date format in braces to sort by date, e.g. "Journal/{YYYY}/{MMMM}". Leave empty to use the Daily Notes folder.',
+				aliases: ['daily notes', 'folder'],
+				render: (setting) => {
+					setting.addText((text) =>
+						text
+							.setPlaceholder('Daily Notes folder')
+							.setValue(st.newNoteFolder)
+							.onChange(async (value) => {
+								st.newNoteFolder = value.trim();
+								await this.plugin.saveSettings();
+							})
+					);
+				},
+			},
+			{
+				name: 'Day starts at',
+				desc: 'The first hour the week timeline shows.',
+				aliases: ['hours', 'wake', 'morning'],
+				render: (setting) => {
+					setting.addDropdown((dropdown) =>
+						dropdown
+							.addOptions(startOptions)
+							.setValue(String(st.startHour))
+							.onChange(async (value) => {
+								st.startHour = Number(value);
+								// Keep the end after the start, and the day at most 24 hours long.
+								st.endHour = Math.max(st.startHour + 1, Math.min(st.startHour + 24, st.endHour));
+								await saveAndRefresh();
+								this.redraw();
+							})
+					);
+				},
+			},
+			{
+				name: 'Day ends at',
+				desc: 'The last hour shown. It can run past midnight if you stay up late; tasks after midnight are saved in the next day\'s note.',
+				aliases: ['hours', 'sleep', 'night', 'midnight'],
+				render: (setting) => {
+					setting.addDropdown((dropdown) =>
+						dropdown
+							.addOptions(endOptions)
+							.setValue(String(st.endHour))
+							.onChange(async (value) => {
+								st.endHour = Number(value);
+								await saveAndRefresh();
+							})
+					);
+				},
+			},
+			{
+				name: 'Snap increment (minutes)',
+				desc: 'Dragging, resizing, or clicking to create a task snaps to this many minutes.',
+				render: (setting) => {
+					setting.addDropdown((dropdown) =>
+						dropdown
+							.addOptions({ '5': '5', '10': '10', '15': '15', '30': '30' })
+							.setValue(String(st.snapMinutes))
+							.onChange(async (value) => {
+								st.snapMinutes = Number(value);
+								await this.plugin.saveSettings();
+							})
+					);
+				},
+			},
+			{
+				name: 'Default task duration (minutes)',
+				desc: 'How long a new task is when created by clicking an empty spot on the week timeline.',
+				render: (setting) => {
+					setting.addDropdown((dropdown) =>
+						dropdown
+							.addOptions({ '15': '15', '30': '30', '45': '45', '60': '60' })
+							.setValue(String(st.defaultDurationMinutes))
+							.onChange(async (value) => {
+								st.defaultDurationMinutes = Number(value);
+								await this.plugin.saveSettings();
+							})
+					);
+				},
+			},
+			{
+				type: 'group',
+				heading: 'Colours',
+				items: [
+					{
+						name: 'Colour rules',
+						desc: 'Tasks that mention a word or #tag take its colour, e.g. "gym" or "#work". The first rule that matches wins.',
+						aliases: ['colour', 'color', 'tag'],
+					},
+				],
+			},
+			{
+				type: 'list',
+				emptyState: 'No colours yet.',
+				items: st.colorRules.map((rule) => ({
+					name: rule.match || 'New colour',
+					searchable: false,
+					render: (setting: Setting) => {
+						setting
+							.addText((text) =>
+								text
+									.setPlaceholder('word or #tag')
+									.setValue(rule.match)
+									.onChange(async (value) => {
+										rule.match = value;
+										await saveAndRefresh();
+									})
+							)
+							.addColorPicker((picker) =>
+								picker.setValue(rule.color).onChange(async (value) => {
+									rule.color = value;
+									await saveAndRefresh();
+								})
+							);
+					},
+				})),
+				onDelete: (index) => {
+					st.colorRules.splice(index, 1);
+					void saveAndRefresh().then(() => this.redraw());
+				},
+				addItem: {
+					name: 'Add colour',
+					action: () => {
+						st.colorRules.push({ match: '', color: PALETTE[st.colorRules.length % PALETTE.length] });
+						void this.plugin.saveSettings().then(() => this.redraw());
+					},
+				},
+			},
+		];
+	}
+
+	// Redraw after a change that adds, removes or reshapes settings.
+	private redraw(): void {
+		if (requireApiVersion('1.13.0')) this.update();
+		else this.display();
+	}
+
+	// For Obsidian before 1.13, which calls display() instead.
+	display(): void {
+		this.containerEl.empty();
+		renderDefinitions(this.containerEl, this.getSettingDefinitions());
 	}
 }

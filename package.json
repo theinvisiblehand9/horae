@@ -1,6 +1,6 @@
 {
   "name": "horae",
-  "version": "0.6.4",
+  "version": "0.7.0",
   "description": "A week and month planner for the timed tasks in your daily notes, with your own hours and colours.",
   "main": "main.js",
   "scripts": {
