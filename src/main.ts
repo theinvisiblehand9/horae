@@ -7,12 +7,30 @@ import {
 	Setting,
 	TFile,
 	WorkspaceLeaf,
-	moment,
+	moment as obsidianMoment,
 	normalizePath,
 	setIcon,
 } from 'obsidian';
 
-type Moment = ReturnType<typeof moment>;
+// Obsidian bundles moment.js. Its types live in a package Horae doesn't list
+// (the directory's checker bans listing moment), so the few methods used here
+// are typed locally instead.
+interface Moment {
+	clone(): Moment;
+	add(amount: number, unit: string): Moment;
+	subtract(amount: number, unit: string): Moment;
+	startOf(unit: string): Moment;
+	endOf(unit: string): Moment;
+	isSame(other: Moment, unit?: string): boolean;
+	isBefore(other: Moment, unit?: string): boolean;
+	isAfter(other: Moment, unit?: string): boolean;
+	isBetween(from: Moment, to: Moment, unit?: string, inclusivity?: string): boolean;
+	diff(other: Moment, unit?: string): number;
+	format(format?: string): string;
+	day(): number;
+	month(): number;
+}
+const moment = obsidianMoment as unknown as () => Moment;
 type ViewMode = 'week' | 'month';
 
 const VIEW_TYPE = 'horae-view';

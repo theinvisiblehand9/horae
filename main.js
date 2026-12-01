@@ -24,6 +24,7 @@ __export(main_exports, {
 });
 module.exports = __toCommonJS(main_exports);
 var import_obsidian = require("obsidian");
+var moment = import_obsidian.moment;
 var VIEW_TYPE = "horae-view";
 var PIXELS_PER_MINUTE = 2;
 var MIN_BLOCK_HEIGHT = 16;
@@ -220,10 +221,10 @@ var HoraeView = class extends import_obsidian.ItemView {
   constructor(leaf, plugin) {
     super(leaf);
     this.viewMode = "week";
-    this.targetDate = (0, import_obsidian.moment)().startOf("day");
+    this.targetDate = moment().startOf("day");
     // The day the checklist shows: today, or a day picked in the month grid.
-    this.checklistDay = (0, import_obsidian.moment)().startOf("day");
-    this.lastToday = (0, import_obsidian.moment)().format("YYYY-MM-DD");
+    this.checklistDay = moment().startOf("day");
+    this.lastToday = moment().format("YYYY-MM-DD");
     this.refreshTimer = null;
     this.nowTimer = null;
     this.nowLines = [];
@@ -258,8 +259,8 @@ var HoraeView = class extends import_obsidian.ItemView {
     this.todayBtn = nav.createEl("button", { cls: "dp-today-btn", text: "Today" });
     this.todayBtn.addEventListener("click", () => {
       const before = this.targetDate;
-      this.targetDate = (0, import_obsidian.moment)().startOf("day");
-      this.checklistDay = (0, import_obsidian.moment)().startOf("day");
+      this.targetDate = moment().startOf("day");
+      this.checklistDay = moment().startOf("day");
       void this.render(this.targetDate.isBefore(before) ? "back" : "forward");
       this.renderChecklist();
     });
@@ -292,10 +293,10 @@ var HoraeView = class extends import_obsidian.ItemView {
     this.registerEvent(this.app.vault.on("create", () => scheduleRefresh()));
     this.nowTimer = window.setInterval(() => {
       this.refreshNowLines();
-      const today = (0, import_obsidian.moment)().format("YYYY-MM-DD");
+      const today = moment().format("YYYY-MM-DD");
       if (today !== this.lastToday) {
         if (this.checklistDay.format("YYYY-MM-DD") === this.lastToday)
-          this.checklistDay = (0, import_obsidian.moment)().startOf("day");
+          this.checklistDay = moment().startOf("day");
         this.lastToday = today;
         this.renderChecklist();
         if (this.viewMode === "month")
@@ -325,7 +326,7 @@ var HoraeView = class extends import_obsidian.ItemView {
     this.monthModeBtn.toggleClass("dp-mode-btn-active", this.viewMode === "month");
     this.modeSwitchEl.toggleClass("dp-mode-month", this.viewMode === "month");
     this.rootEl.toggleClass("dp-is-month", this.viewMode === "month");
-    const now = (0, import_obsidian.moment)();
+    const now = moment();
     this.dateLabelEl.empty();
     const title = (bold, light) => {
       this.dateLabelEl.createSpan({ cls: "dp-date-month", text: bold });
@@ -378,9 +379,9 @@ var HoraeView = class extends import_obsidian.ItemView {
     days.forEach((d, i) => {
       const { tasks } = loaded[i];
       const cell = headers.createDiv({ cls: "dp-week-header-cell" });
-      if (d.isSame((0, import_obsidian.moment)(), "day"))
+      if (d.isSame(moment(), "day"))
         cell.addClass("dp-week-header-cell-today");
-      if (d.isBefore((0, import_obsidian.moment)(), "day"))
+      if (d.isBefore(moment(), "day"))
         cell.addClass("dp-week-header-cell-past");
       cell.createDiv({ cls: "dp-week-header-day", text: d.format("ddd") });
       cell.createDiv({ cls: "dp-week-header-date", text: d.format("D") });
@@ -430,7 +431,7 @@ var HoraeView = class extends import_obsidian.ItemView {
       const cell = grid.createDiv({ cls: "dp-month-cell" });
       if (d.month() !== monthStart.month())
         cell.addClass("dp-month-cell-muted");
-      if (d.isSame((0, import_obsidian.moment)(), "day"))
+      if (d.isSame(moment(), "day"))
         cell.addClass("dp-month-cell-today");
       if (d.day() === 0 || d.day() === 6)
         cell.addClass("dp-month-cell-weekend");
@@ -471,7 +472,7 @@ var HoraeView = class extends import_obsidian.ItemView {
     const s = this.plugin.settings;
     const day = this.checklistDay;
     const key = day.format("YYYY-MM-DD");
-    const now = (0, import_obsidian.moment)();
+    const now = moment();
     const isFuture = day.isAfter(now, "day");
     const doneIds = () => {
       var _a;
@@ -687,7 +688,7 @@ var HoraeView = class extends import_obsidian.ItemView {
   }
   positionNowLine(el, date) {
     const { startHour, endHour } = this.plugin.settings;
-    const now = (0, import_obsidian.moment)();
+    const now = moment();
     const nowMin = timeToMinutes(now.format("HH:mm"));
     const startMin = startHour * 60;
     const endMin = endHour * 60;
