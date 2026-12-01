@@ -22,7 +22,11 @@ const REFRESH_DEBOUNCE_MS = 400;
 interface AgendaSettings {
 	plannerHeading: string;
 	startHour: number;
+	// Past 24 the day runs on after midnight (27 = 3:00 the next morning).
+	// Tasks after midnight live in the next day's note, at their real time.
 	endHour: number;
+	// Tasks that mention a rule's word or #tag take its colour; first match wins.
+	colorRules: ColorRule[];
 	snapMinutes: number;
 	defaultDurationMinutes: number;
 	// The daily checklist under the month calendar: the same small things
@@ -31,6 +35,11 @@ interface AgendaSettings {
 	// still shows what was done on it.
 	checklist: ChecklistItem[];
 	checklistLog: Record<string, string[]>;
+}
+
+interface ColorRule {
+	match: string;
+	color: string;
 }
 
 interface ChecklistItem {
@@ -44,6 +53,7 @@ const DEFAULT_SETTINGS: AgendaSettings = {
 	endHour: 24,
 	snapMinutes: 10,
 	defaultDurationMinutes: 30,
+	colorRules: [],
 	checklist: [],
 	checklistLog: {},
 };
@@ -68,6 +78,80 @@ function minutesToTime(min: number): string {
 	const h = Math.floor(clamped / 60);
 	const m = clamped % 60;
 	return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+const DAY_MIN = 24 * 60;
+
+// A timeline minute as written in a note: 24:00 stays 24:00 (the end of the
+// day), later times wrap round to the next morning (25:30 -> 01:30).
+function noteTime(min: number): string {
+	const r = Math.round(min);
+	if (r === DAY_MIN) return '24:00';
+	return minutesToTime(((r % DAY_MIN) + DAY_MIN) % DAY_MIN);
+}
+
+// "H:00" for an hour on the timeline, with "next day" once past midnight.
+function hourLabel(h: number): string {
+	if (h === 24) return '24:00 (midnight)';
+	if (h > 24) return `${h - 24}:00 next day`;
+	return `${h}:00`;
+}
+
+function escapeRegExp(s: string): string {
+	return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+// The colour of the first rule whose word or #tag the task mentions.
+function colorFor(text: string, rules: ColorRule[]): string | null {
+	for (const rule of rules) {
+		const m = rule.match.trim();
+		if (!m || !rule.color) continue;
+		const re = m.startsWith('#')
+			? new RegExp(`(^|\\s)${escapeRegExp(m)}(?![\\w/-])`, 'i')
+			: new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRegExp(m)}(?![\\p{L}\\p{N}])`, 'iu');
+		if (re.test(text)) return rule.color;
+	}
+	return null;
+}
+
+// A task as one week column shows it: the note it lives in, and how far it is
+// shifted (0, or a day's minutes for a task after midnight that lives in the
+// next day's note). start/end are minutes on that column's timeline.
+interface ColumnTask {
+	file: TFile;
+	task: PlannerTask;
+	offset: number;
+	start: number;
+	end: number;
+}
+
+function columnTasks(
+	day: { file: TFile | null; tasks: PlannerTask[] },
+	next: { file: TFile | null; tasks: PlannerTask[] },
+	startHour: number,
+	endHour: number,
+	snapMinutes: number
+): ColumnTask[] {
+	const overflow = Math.max(0, endHour * 60 - DAY_MIN);
+	const place = (file: TFile, task: PlannerTask, offset: number): ColumnTask => {
+		const start = timeToMinutes(task.start) + offset;
+		let end = timeToMinutes(task.end) + offset;
+		if (end < start) end += DAY_MIN; // 23:00 - 01:00 runs past midnight
+		if (end === start) end = start + snapMinutes;
+		return { file, task, offset, start, end };
+	};
+	const out: ColumnTask[] = [];
+	if (day.file) {
+		for (const t of day.tasks) {
+			// Early-morning tasks belong to the evening before when the day runs past midnight.
+			if (overflow && timeToMinutes(t.start) < overflow) continue;
+			out.push(place(day.file, t, 0));
+		}
+	}
+	if (overflow && next.file) {
+		for (const t of next.tasks) if (timeToMinutes(t.start) < overflow) out.push(place(next.file, t, DAY_MIN));
+	}
+	return out;
 }
 
 function snap(minutes: number, step: number): number {
@@ -379,14 +463,18 @@ class AgendaView extends ItemView {
 	// ---------- Week mode ----------
 
 	async renderWeekMode(token: number): Promise<void> {
-		const { startHour, endHour, plannerHeading } = this.plugin.settings;
+		const { startHour, endHour, plannerHeading, snapMinutes } = this.plugin.settings;
 		const totalMinutes = (endHour - startHour) * 60;
 		const boundMin = { min: startHour * 60, max: endHour * 60 };
 		const weekStart = this.targetDate.clone().startOf('isoWeek');
 		const days = Array.from({ length: 7 }, (_, i) => weekStart.clone().add(i, 'days'));
 
-		const loaded = await Promise.all(days.map((d) => loadDay(this.app, d, plannerHeading)));
+		// Eight notes: the week, plus the Monday after for Sunday's after-midnight hours.
+		const notes = await Promise.all(
+			Array.from({ length: 8 }, (_, i) => loadDay(this.app, weekStart.clone().add(i, 'days'), plannerHeading))
+		);
 		if (token !== this.renderToken) return; // a newer render started while these files were loading; discard this stale pass
+		const loaded = days.map((_, i) => ({ tasks: columnTasks(notes[i], notes[i + 1], startHour, endHour, snapMinutes) }));
 
 		// Headers and the timeline are both direct children of bodyEl (not wrapped in
 		// their own scroll container) so bodyEl is the one true scroll container for
@@ -403,7 +491,7 @@ class AgendaView extends ItemView {
 			cell.createDiv({ cls: 'dp-week-header-day', text: d.format('ddd') });
 			cell.createDiv({ cls: 'dp-week-header-date', text: d.format('D') });
 			if (tasks.length > 0) {
-				const done = tasks.filter((t) => t.checked).length;
+				const done = tasks.filter((t) => t.task.checked).length;
 				cell.createDiv({ cls: 'dp-week-badge', text: `${done}/${tasks.length}` });
 			}
 		});
@@ -414,19 +502,17 @@ class AgendaView extends ItemView {
 		this.renderHourGrid(gutter, startHour, endHour, true, true);
 
 		days.forEach((d, i) => {
-			const { file, tasks } = loaded[i];
+			const { tasks } = loaded[i];
 			const col = row.createDiv({ cls: 'dp-week-col dp-week-col-creatable' });
 			col.style.height = `${totalMinutes * PIXELS_PER_MINUTE}px`;
 			this.renderHourGrid(col, startHour, endHour, false);
 
-			if (d.isSame(moment(), 'day')) {
-				this.addNowLine(col, d);
-			}
+			// Every column gets a now line; it shows only on today, or on
+			// yesterday's column in the hours after midnight.
+			this.addNowLine(col, d);
 
-			if (file) {
-				for (const task of tasks) {
-					this.renderTaskBlock(col, file, task, boundMin, true);
-				}
+			for (const ct of tasks) {
+				this.renderTaskBlock(col, d, ct, boundMin, true);
 			}
 
 			col.addEventListener('click', (evt: MouseEvent) => {
@@ -465,7 +551,11 @@ class AgendaView extends ItemView {
 			if (tasks.length > 0) {
 				// One dot per task, filled once it's done (up to six, then "+n").
 				const dots = cell.createDiv({ cls: 'dp-month-dots', attr: { 'aria-label': `${tasks.filter((t) => t.checked).length} of ${tasks.length} done` } });
-				tasks.slice(0, 6).forEach((t) => dots.createSpan({ cls: t.checked ? 'dp-dot dp-dot-done' : 'dp-dot' }));
+				tasks.slice(0, 6).forEach((t) => {
+					const dot = dots.createSpan({ cls: t.checked ? 'dp-dot dp-dot-done' : 'dp-dot' });
+					const color = colorFor(t.text, this.plugin.settings.colorRules);
+					if (color) dot.style.setProperty('--dp-tint', color);
+				});
 				if (tasks.length > 6) dots.createSpan({ cls: 'dp-dot-more', text: `+${tasks.length - 6}` });
 			}
 			if (d.isSame(this.checklistDay, 'day')) cell.addClass('dp-month-cell-selected');
@@ -623,13 +713,17 @@ class AgendaView extends ItemView {
 		let startMin = boundMin.min + snap(offsetY / PIXELS_PER_MINUTE, snapMinutes);
 		startMin = Math.max(boundMin.min, Math.min(boundMin.max - snapMinutes, startMin));
 		const endMin = Math.min(boundMin.max, startMin + defaultDurationMinutes);
-		const startStr = minutesToTime(startMin);
-		const endStr = minutesToTime(endMin);
+		// After midnight the task goes in the next day's note.
+		const afterMidnight = startMin >= DAY_MIN;
+		const noteDate = afterMidnight ? date.clone().add(1, 'day') : date;
+		const shift = afterMidnight ? DAY_MIN : 0;
+		const startStr = noteTime(startMin - shift);
+		const endStr = noteTime(endMin - shift);
 		const marker = `- [ ] ${startStr} - ${endStr} `;
 
 		let file: TFile;
 		try {
-			file = await ensureNoteWithHeading(this.app, date, plannerHeading);
+			file = await ensureNoteWithHeading(this.app, noteDate, plannerHeading);
 		} catch (e) {
 			new Notice(`Could not create note: ${e}`);
 			return;
@@ -704,7 +798,7 @@ class AgendaView extends ItemView {
 			if (showLabels) {
 				row.createSpan({
 					cls: compact ? 'dp-hour-label dp-hour-label-gutter' : 'dp-hour-label',
-					text: moment({ hour: h % 24 }).format('H:00'),
+					text: `${h % 24}:00`,
 				});
 			}
 			if (h < endHour) {
@@ -722,20 +816,20 @@ class AgendaView extends ItemView {
 	}
 
 	positionNowLine(el: HTMLDivElement, date: Moment): void {
-		if (!date.isSame(moment(), 'day')) {
-			el.style.display = 'none';
-			return;
-		}
 		const { startHour, endHour } = this.plugin.settings;
-		const nowMin = timeToMinutes(moment().format('HH:mm'));
+		const now = moment();
+		const nowMin = timeToMinutes(now.format('HH:mm'));
 		const startMin = startHour * 60;
 		const endMin = endHour * 60;
-		if (nowMin < startMin || nowMin > endMin) {
+		let at: number | null = null;
+		if (date.isSame(now, 'day') && nowMin >= startMin && nowMin <= Math.min(endMin, DAY_MIN)) at = nowMin;
+		else if (date.isSame(now.clone().subtract(1, 'day'), 'day') && nowMin + DAY_MIN <= endMin) at = nowMin + DAY_MIN;
+		if (at === null) {
 			el.style.display = 'none';
 			return;
 		}
 		el.style.display = 'block';
-		el.style.top = `${(nowMin - startMin) * PIXELS_PER_MINUTE}px`;
+		el.style.top = `${(at - startMin) * PIXELS_PER_MINUTE}px`;
 	}
 
 	refreshNowLines(): void {
@@ -744,19 +838,20 @@ class AgendaView extends ItemView {
 
 	renderTaskBlock(
 		container: HTMLElement,
-		file: TFile,
-		task: PlannerTask,
+		colDate: Moment,
+		ct: ColumnTask,
 		boundMin: { min: number; max: number },
 		compact = false
 	): void {
 		const { snapMinutes } = this.plugin.settings;
-
-		let startMin = timeToMinutes(task.start);
-		let endMin = timeToMinutes(task.end);
-		if (endMin <= startMin) endMin = startMin + snapMinutes;
+		const { file, task } = ct;
+		const startMin = ct.start;
+		const endMin = ct.end;
 
 		const block = container.createDiv({ cls: compact ? 'dp-task dp-task-compact' : 'dp-task' });
 		if (task.checked) block.addClass('dp-task-checked');
+		const color = colorFor(task.text, this.plugin.settings.colorRules);
+		if (color) block.style.setProperty('--dp-tint', color);
 		block.style.top = `${(startMin - boundMin.min) * PIXELS_PER_MINUTE}px`;
 		block.style.height = `${Math.max(MIN_BLOCK_HEIGHT, (endMin - startMin) * PIXELS_PER_MINUTE)}px`;
 
@@ -768,7 +863,7 @@ class AgendaView extends ItemView {
 		});
 
 		const label = block.createDiv({ cls: 'dp-task-label' });
-		if (!compact) label.createSpan({ cls: 'dp-task-time', text: `${task.start}–${task.end}` });
+		if (!compact) label.createSpan({ cls: 'dp-task-time', text: `${noteTime(startMin)}–${noteTime(endMin)}` });
 		label.createSpan({ cls: 'dp-task-text', text: task.text });
 
 		const resizeHandle = block.createDiv({ cls: 'dp-resize-handle' });
@@ -791,7 +886,7 @@ class AgendaView extends ItemView {
 				const newEnd = newStart + duration;
 				block.style.top = `${(newStart - boundMin.min) * PIXELS_PER_MINUTE}px`;
 				const timeEl = label.querySelector('.dp-task-time');
-				if (timeEl) timeEl.textContent = `${minutesToTime(newStart)}–${minutesToTime(newEnd)}`;
+				if (timeEl) timeEl.textContent = `${noteTime(newStart)}–${noteTime(newEnd)}`;
 				(block as any)._pendingStart = newStart;
 				(block as any)._pendingEnd = newEnd;
 			};
@@ -800,7 +895,7 @@ class AgendaView extends ItemView {
 				window.removeEventListener('pointerup', onUp);
 				const newStart = (block as any)._pendingStart ?? origStart;
 				const newEnd = (block as any)._pendingEnd ?? origEnd;
-				this.commitTaskEdit(file, task, minutesToTime(newStart), minutesToTime(newEnd), task.checked);
+				if (newStart !== origStart) void this.saveTaskAt(ct, colDate, newStart, newEnd);
 			};
 			window.addEventListener('pointermove', onMove);
 			window.addEventListener('pointerup', onUp);
@@ -819,18 +914,55 @@ class AgendaView extends ItemView {
 				newEnd = Math.max(startMin + snapMinutes, Math.min(boundMin.max, newEnd));
 				block.style.height = `${Math.max(MIN_BLOCK_HEIGHT, (newEnd - startMin) * PIXELS_PER_MINUTE)}px`;
 				const timeEl = label.querySelector('.dp-task-time');
-				if (timeEl) timeEl.textContent = `${minutesToTime(startMin)}–${minutesToTime(newEnd)}`;
+				if (timeEl) timeEl.textContent = `${noteTime(startMin)}–${noteTime(newEnd)}`;
 				(block as any)._pendingEnd = newEnd;
 			};
 			const onUp = () => {
 				window.removeEventListener('pointermove', onMove);
 				window.removeEventListener('pointerup', onUp);
 				const newEnd = (block as any)._pendingEnd ?? origEnd;
-				this.commitTaskEdit(file, task, task.start, minutesToTime(newEnd), task.checked);
+				if (newEnd !== origEnd) void this.saveTaskAt(ct, colDate, startMin, newEnd);
 			};
 			window.addEventListener('pointermove', onMove);
 			window.addEventListener('pointerup', onUp);
 		});
+	}
+
+	// Saves a moved or resized block. Times are minutes on the column's
+	// timeline; a task that now starts after midnight moves to the next day's
+	// note (and back again if it's dragged above midnight).
+	async saveTaskAt(ct: ColumnTask, colDate: Moment, startMin: number, endMin: number): Promise<void> {
+		const { task, file } = ct;
+		const afterMidnight = startMin >= DAY_MIN;
+		const shift = afterMidnight ? DAY_MIN : 0;
+		const newStart = noteTime(startMin - shift);
+		const newEnd = noteTime(endMin - shift);
+		const targetDate = afterMidnight ? colDate.clone().add(1, 'day') : colDate;
+		const sameNote = (ct.offset === DAY_MIN) === afterMidnight;
+		if (sameNote) return this.commitTaskEdit(file, task, newStart, newEnd, task.checked);
+
+		const { plannerHeading } = this.plugin.settings;
+		const data = await this.app.vault.read(file);
+		const lines = data.split('\n');
+		if (lines[task.line] !== task.raw) {
+			new Notice('My Agenda: note changed elsewhere, refreshing instead of saving.');
+			this.render();
+			return;
+		}
+		let target: TFile;
+		try {
+			target = await ensureNoteWithHeading(this.app, targetDate, plannerHeading);
+		} catch (e) {
+			new Notice(`Could not create note: ${e}`);
+			this.render();
+			return;
+		}
+		const line = `- [${task.checked ? 'x' : ' '}] ${newStart} - ${newEnd} ${task.text}`;
+		const targetLines = (await this.app.vault.read(target)).split('\n');
+		targetLines.splice(findInsertionIndex(targetLines, plannerHeading), 0, line);
+		await this.app.vault.modify(target, targetLines.join('\n'));
+		lines.splice(task.line, 1);
+		await this.app.vault.modify(file, lines.join('\n'));
 	}
 
 	async commitTaskEdit(file: TFile, task: PlannerTask, newStart: string, newEnd: string, newChecked: boolean): Promise<void> {
@@ -885,8 +1017,11 @@ export default class AgendaPlugin extends Plugin implements AgendaPluginInterfac
 		this.addSettingTab(new AgendaSettingTab(this.app, this));
 	}
 
-	onunload(): void {
-		this.app.workspace.detachLeavesOfType(VIEW_TYPE);
+	// Redraws open agendas after a setting that changes what they show.
+	refreshViews(): void {
+		for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE)) {
+			if (leaf.view instanceof AgendaView) leaf.view.render();
+		}
 	}
 
 	async activateView(mode?: ViewMode): Promise<void> {
@@ -916,6 +1051,13 @@ export default class AgendaPlugin extends Plugin implements AgendaPluginInterfac
 			log[raw.checklistDate] = raw.checklistDone.filter((id): id is string => typeof id === 'string');
 		}
 		this.settings.checklistLog = log;
+		// The day runs from the start hour for at most 24 hours.
+		const s = this.settings;
+		s.startHour = Math.max(0, Math.min(23, Math.round(Number(s.startHour) || 0)));
+		s.endHour = Math.max(s.startHour + 1, Math.min(s.startHour + 24, Math.round(Number(s.endHour) || 24)));
+		s.colorRules = Array.isArray(raw.colorRules)
+			? (raw.colorRules as ColorRule[]).filter((r) => r && typeof r.match === 'string' && typeof r.color === 'string')
+			: [];
 		// Drop the old checklist fields and the removed quick-add settings.
 		const loose = this.settings as unknown as Record<string, unknown>;
 		for (const k of ['checklistDate', 'checklistDone', 'aiModel', 'aiUrl']) delete loose[k];
@@ -948,31 +1090,39 @@ class AgendaSettingTab extends PluginSettingTab {
 				})
 			);
 
+		const st = this.plugin.settings;
+		const startOptions: Record<string, string> = {};
+		for (let h = 0; h <= 23; h++) startOptions[String(h)] = hourLabel(h);
 		new Setting(containerEl)
-			.setName('Start hour')
-			.setDesc('First hour shown on the timeline (0–23).')
-			.addSlider((slider) =>
-				slider
-					.setLimits(0, 23, 1)
-					.setValue(this.plugin.settings.startHour)
-					.setDynamicTooltip()
+			.setName('Day starts at')
+			.setDesc('The first hour the week timeline shows.')
+			.addDropdown((dropdown) =>
+				dropdown
+					.addOptions(startOptions)
+					.setValue(String(st.startHour))
 					.onChange(async (value) => {
-						this.plugin.settings.startHour = value;
+						st.startHour = Number(value);
+						// Keep the end after the start, and the day at most 24 hours long.
+						st.endHour = Math.max(st.startHour + 1, Math.min(st.startHour + 24, st.endHour));
 						await this.plugin.saveSettings();
+						this.plugin.refreshViews();
+						this.display();
 					})
 			);
 
+		const endOptions: Record<string, string> = {};
+		for (let h = st.startHour + 1; h <= st.startHour + 24; h++) endOptions[String(h)] = hourLabel(h);
 		new Setting(containerEl)
-			.setName('End hour')
-			.setDesc('Last hour shown on the timeline (1–24).')
-			.addSlider((slider) =>
-				slider
-					.setLimits(1, 24, 1)
-					.setValue(this.plugin.settings.endHour)
-					.setDynamicTooltip()
+			.setName('Day ends at')
+			.setDesc('The last hour shown. It can run past midnight if you stay up late; tasks after midnight are saved in the next day\'s note.')
+			.addDropdown((dropdown) =>
+				dropdown
+					.addOptions(endOptions)
+					.setValue(String(st.endHour))
 					.onChange(async (value) => {
-						this.plugin.settings.endHour = value;
+						st.endHour = Number(value);
 						await this.plugin.saveSettings();
+						this.plugin.refreshViews();
 					})
 			);
 
@@ -1001,5 +1151,53 @@ class AgendaSettingTab extends PluginSettingTab {
 						await this.plugin.saveSettings();
 					})
 			);
+
+		new Setting(containerEl)
+			.setName('Colours')
+			.setDesc('Tasks that mention a word or #tag take its colour, e.g. "gym" or "#work". The first rule that matches wins.')
+			.setHeading();
+
+		const save = async () => {
+			await this.plugin.saveSettings();
+			this.plugin.refreshViews();
+		};
+		st.colorRules.forEach((rule, i) => {
+			new Setting(containerEl)
+				.addText((text) =>
+					text
+						.setPlaceholder('word or #tag')
+						.setValue(rule.match)
+						.onChange(async (value) => {
+							rule.match = value;
+							await save();
+						})
+				)
+				.addColorPicker((picker) =>
+					picker.setValue(rule.color).onChange(async (value) => {
+						rule.color = value;
+						await save();
+					})
+				)
+				.addExtraButton((button) =>
+					button
+						.setIcon('trash-2')
+						.setTooltip('Remove')
+						.onClick(async () => {
+							st.colorRules.splice(i, 1);
+							await save();
+							this.display();
+						})
+				);
+		});
+
+		// A new rule starts with the next colour of a small palette.
+		const PALETTE = ['#e5484d', '#f76b15', '#ffc53d', '#46a758', '#12a594', '#0090ff', '#8e4ec6', '#d6409f'];
+		new Setting(containerEl).addButton((button) =>
+			button.setButtonText('Add colour').onClick(async () => {
+				st.colorRules.push({ match: '', color: PALETTE[st.colorRules.length % PALETTE.length] });
+				await this.plugin.saveSettings();
+				this.display();
+			})
+		);
 	}
 }

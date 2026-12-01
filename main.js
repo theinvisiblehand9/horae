@@ -34,6 +34,7 @@ var DEFAULT_SETTINGS = {
   endHour: 24,
   snapMinutes: 10,
   defaultDurationMinutes: 30,
+  colorRules: [],
   checklist: [],
   checklistLog: {}
 };
@@ -46,6 +47,60 @@ function minutesToTime(min) {
   const h = Math.floor(clamped / 60);
   const m = clamped % 60;
   return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+}
+var DAY_MIN = 24 * 60;
+function noteTime(min) {
+  const r = Math.round(min);
+  if (r === DAY_MIN)
+    return "24:00";
+  return minutesToTime((r % DAY_MIN + DAY_MIN) % DAY_MIN);
+}
+function hourLabel(h) {
+  if (h === 24)
+    return "24:00 (midnight)";
+  if (h > 24)
+    return `${h - 24}:00 next day`;
+  return `${h}:00`;
+}
+function escapeRegExp(s) {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+function colorFor(text, rules) {
+  for (const rule of rules) {
+    const m = rule.match.trim();
+    if (!m || !rule.color)
+      continue;
+    const re = m.startsWith("#") ? new RegExp(`(^|\\s)${escapeRegExp(m)}(?![\\w/-])`, "i") : new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRegExp(m)}(?![\\p{L}\\p{N}])`, "iu");
+    if (re.test(text))
+      return rule.color;
+  }
+  return null;
+}
+function columnTasks(day, next, startHour, endHour, snapMinutes) {
+  const overflow = Math.max(0, endHour * 60 - DAY_MIN);
+  const place = (file, task, offset) => {
+    const start = timeToMinutes(task.start) + offset;
+    let end = timeToMinutes(task.end) + offset;
+    if (end < start)
+      end += DAY_MIN;
+    if (end === start)
+      end = start + snapMinutes;
+    return { file, task, offset, start, end };
+  };
+  const out = [];
+  if (day.file) {
+    for (const t of day.tasks) {
+      if (overflow && timeToMinutes(t.start) < overflow)
+        continue;
+      out.push(place(day.file, t, 0));
+    }
+  }
+  if (overflow && next.file) {
+    for (const t of next.tasks)
+      if (timeToMinutes(t.start) < overflow)
+        out.push(place(next.file, t, DAY_MIN));
+  }
+  return out;
 }
 function snap(minutes, step) {
   return Math.round(minutes / step) * step;
@@ -302,14 +357,17 @@ var AgendaView = class extends import_obsidian.ItemView {
   }
   // ---------- Week mode ----------
   async renderWeekMode(token) {
-    const { startHour, endHour, plannerHeading } = this.plugin.settings;
+    const { startHour, endHour, plannerHeading, snapMinutes } = this.plugin.settings;
     const totalMinutes = (endHour - startHour) * 60;
     const boundMin = { min: startHour * 60, max: endHour * 60 };
     const weekStart = this.targetDate.clone().startOf("isoWeek");
     const days = Array.from({ length: 7 }, (_, i) => weekStart.clone().add(i, "days"));
-    const loaded = await Promise.all(days.map((d) => loadDay(this.app, d, plannerHeading)));
+    const notes = await Promise.all(
+      Array.from({ length: 8 }, (_, i) => loadDay(this.app, weekStart.clone().add(i, "days"), plannerHeading))
+    );
     if (token !== this.renderToken)
       return;
+    const loaded = days.map((_, i) => ({ tasks: columnTasks(notes[i], notes[i + 1], startHour, endHour, snapMinutes) }));
     const headers = this.bodyEl.createDiv({ cls: "dp-week-headers" });
     headers.createDiv({ cls: "dp-week-gutter" });
     days.forEach((d, i) => {
@@ -322,7 +380,7 @@ var AgendaView = class extends import_obsidian.ItemView {
       cell.createDiv({ cls: "dp-week-header-day", text: d.format("ddd") });
       cell.createDiv({ cls: "dp-week-header-date", text: d.format("D") });
       if (tasks.length > 0) {
-        const done = tasks.filter((t) => t.checked).length;
+        const done = tasks.filter((t) => t.task.checked).length;
         cell.createDiv({ cls: "dp-week-badge", text: `${done}/${tasks.length}` });
       }
     });
@@ -331,17 +389,13 @@ var AgendaView = class extends import_obsidian.ItemView {
     gutter.style.height = `${totalMinutes * PIXELS_PER_MINUTE}px`;
     this.renderHourGrid(gutter, startHour, endHour, true, true);
     days.forEach((d, i) => {
-      const { file, tasks } = loaded[i];
+      const { tasks } = loaded[i];
       const col = row.createDiv({ cls: "dp-week-col dp-week-col-creatable" });
       col.style.height = `${totalMinutes * PIXELS_PER_MINUTE}px`;
       this.renderHourGrid(col, startHour, endHour, false);
-      if (d.isSame((0, import_obsidian.moment)(), "day")) {
-        this.addNowLine(col, d);
-      }
-      if (file) {
-        for (const task of tasks) {
-          this.renderTaskBlock(col, file, task, boundMin, true);
-        }
+      this.addNowLine(col, d);
+      for (const ct of tasks) {
+        this.renderTaskBlock(col, d, ct, boundMin, true);
       }
       col.addEventListener("click", (evt) => {
         if (evt.target !== col)
@@ -378,7 +432,12 @@ var AgendaView = class extends import_obsidian.ItemView {
       cell.createDiv({ cls: "dp-month-daynum" }).createSpan({ text: d.format("D") });
       if (tasks.length > 0) {
         const dots = cell.createDiv({ cls: "dp-month-dots", attr: { "aria-label": `${tasks.filter((t) => t.checked).length} of ${tasks.length} done` } });
-        tasks.slice(0, 6).forEach((t) => dots.createSpan({ cls: t.checked ? "dp-dot dp-dot-done" : "dp-dot" }));
+        tasks.slice(0, 6).forEach((t) => {
+          const dot = dots.createSpan({ cls: t.checked ? "dp-dot dp-dot-done" : "dp-dot" });
+          const color = colorFor(t.text, this.plugin.settings.colorRules);
+          if (color)
+            dot.style.setProperty("--dp-tint", color);
+        });
         if (tasks.length > 6)
           dots.createSpan({ cls: "dp-dot-more", text: `+${tasks.length - 6}` });
       }
@@ -531,12 +590,15 @@ var AgendaView = class extends import_obsidian.ItemView {
     let startMin = boundMin.min + snap(offsetY / PIXELS_PER_MINUTE, snapMinutes);
     startMin = Math.max(boundMin.min, Math.min(boundMin.max - snapMinutes, startMin));
     const endMin = Math.min(boundMin.max, startMin + defaultDurationMinutes);
-    const startStr = minutesToTime(startMin);
-    const endStr = minutesToTime(endMin);
+    const afterMidnight = startMin >= DAY_MIN;
+    const noteDate = afterMidnight ? date.clone().add(1, "day") : date;
+    const shift = afterMidnight ? DAY_MIN : 0;
+    const startStr = noteTime(startMin - shift);
+    const endStr = noteTime(endMin - shift);
     const marker = `- [ ] ${startStr} - ${endStr} `;
     let file;
     try {
-      file = await ensureNoteWithHeading(this.app, date, plannerHeading);
+      file = await ensureNoteWithHeading(this.app, noteDate, plannerHeading);
     } catch (e) {
       new import_obsidian.Notice(`Could not create note: ${e}`);
       return;
@@ -603,7 +665,7 @@ var AgendaView = class extends import_obsidian.ItemView {
       if (showLabels) {
         row.createSpan({
           cls: compact ? "dp-hour-label dp-hour-label-gutter" : "dp-hour-label",
-          text: (0, import_obsidian.moment)({ hour: h % 24 }).format("H:00")
+          text: `${h % 24}:00`
         });
       }
       if (h < endHour) {
@@ -619,34 +681,38 @@ var AgendaView = class extends import_obsidian.ItemView {
     this.positionNowLine(el, date);
   }
   positionNowLine(el, date) {
-    if (!date.isSame((0, import_obsidian.moment)(), "day")) {
-      el.style.display = "none";
-      return;
-    }
     const { startHour, endHour } = this.plugin.settings;
-    const nowMin = timeToMinutes((0, import_obsidian.moment)().format("HH:mm"));
+    const now = (0, import_obsidian.moment)();
+    const nowMin = timeToMinutes(now.format("HH:mm"));
     const startMin = startHour * 60;
     const endMin = endHour * 60;
-    if (nowMin < startMin || nowMin > endMin) {
+    let at = null;
+    if (date.isSame(now, "day") && nowMin >= startMin && nowMin <= Math.min(endMin, DAY_MIN))
+      at = nowMin;
+    else if (date.isSame(now.clone().subtract(1, "day"), "day") && nowMin + DAY_MIN <= endMin)
+      at = nowMin + DAY_MIN;
+    if (at === null) {
       el.style.display = "none";
       return;
     }
     el.style.display = "block";
-    el.style.top = `${(nowMin - startMin) * PIXELS_PER_MINUTE}px`;
+    el.style.top = `${(at - startMin) * PIXELS_PER_MINUTE}px`;
   }
   refreshNowLines() {
     for (const { el, date } of this.nowLines)
       this.positionNowLine(el, date);
   }
-  renderTaskBlock(container, file, task, boundMin, compact = false) {
+  renderTaskBlock(container, colDate, ct, boundMin, compact = false) {
     const { snapMinutes } = this.plugin.settings;
-    let startMin = timeToMinutes(task.start);
-    let endMin = timeToMinutes(task.end);
-    if (endMin <= startMin)
-      endMin = startMin + snapMinutes;
+    const { file, task } = ct;
+    const startMin = ct.start;
+    const endMin = ct.end;
     const block = container.createDiv({ cls: compact ? "dp-task dp-task-compact" : "dp-task" });
     if (task.checked)
       block.addClass("dp-task-checked");
+    const color = colorFor(task.text, this.plugin.settings.colorRules);
+    if (color)
+      block.style.setProperty("--dp-tint", color);
     block.style.top = `${(startMin - boundMin.min) * PIXELS_PER_MINUTE}px`;
     block.style.height = `${Math.max(MIN_BLOCK_HEIGHT, (endMin - startMin) * PIXELS_PER_MINUTE)}px`;
     const checkbox = block.createEl("input", { type: "checkbox" });
@@ -657,7 +723,7 @@ var AgendaView = class extends import_obsidian.ItemView {
     });
     const label = block.createDiv({ cls: "dp-task-label" });
     if (!compact)
-      label.createSpan({ cls: "dp-task-time", text: `${task.start}\u2013${task.end}` });
+      label.createSpan({ cls: "dp-task-time", text: `${noteTime(startMin)}\u2013${noteTime(endMin)}` });
     label.createSpan({ cls: "dp-task-text", text: task.text });
     const resizeHandle = block.createDiv({ cls: "dp-resize-handle" });
     block.addEventListener("pointerdown", (downEvt) => {
@@ -678,7 +744,7 @@ var AgendaView = class extends import_obsidian.ItemView {
         block.style.top = `${(newStart - boundMin.min) * PIXELS_PER_MINUTE}px`;
         const timeEl = label.querySelector(".dp-task-time");
         if (timeEl)
-          timeEl.textContent = `${minutesToTime(newStart)}\u2013${minutesToTime(newEnd)}`;
+          timeEl.textContent = `${noteTime(newStart)}\u2013${noteTime(newEnd)}`;
         block._pendingStart = newStart;
         block._pendingEnd = newEnd;
       };
@@ -688,7 +754,8 @@ var AgendaView = class extends import_obsidian.ItemView {
         window.removeEventListener("pointerup", onUp);
         const newStart = (_a = block._pendingStart) != null ? _a : origStart;
         const newEnd = (_b = block._pendingEnd) != null ? _b : origEnd;
-        this.commitTaskEdit(file, task, minutesToTime(newStart), minutesToTime(newEnd), task.checked);
+        if (newStart !== origStart)
+          void this.saveTaskAt(ct, colDate, newStart, newEnd);
       };
       window.addEventListener("pointermove", onMove);
       window.addEventListener("pointerup", onUp);
@@ -705,7 +772,7 @@ var AgendaView = class extends import_obsidian.ItemView {
         block.style.height = `${Math.max(MIN_BLOCK_HEIGHT, (newEnd - startMin) * PIXELS_PER_MINUTE)}px`;
         const timeEl = label.querySelector(".dp-task-time");
         if (timeEl)
-          timeEl.textContent = `${minutesToTime(startMin)}\u2013${minutesToTime(newEnd)}`;
+          timeEl.textContent = `${noteTime(startMin)}\u2013${noteTime(newEnd)}`;
         block._pendingEnd = newEnd;
       };
       const onUp = () => {
@@ -713,11 +780,48 @@ var AgendaView = class extends import_obsidian.ItemView {
         window.removeEventListener("pointermove", onMove);
         window.removeEventListener("pointerup", onUp);
         const newEnd = (_a = block._pendingEnd) != null ? _a : origEnd;
-        this.commitTaskEdit(file, task, task.start, minutesToTime(newEnd), task.checked);
+        if (newEnd !== origEnd)
+          void this.saveTaskAt(ct, colDate, startMin, newEnd);
       };
       window.addEventListener("pointermove", onMove);
       window.addEventListener("pointerup", onUp);
     });
+  }
+  // Saves a moved or resized block. Times are minutes on the column's
+  // timeline; a task that now starts after midnight moves to the next day's
+  // note (and back again if it's dragged above midnight).
+  async saveTaskAt(ct, colDate, startMin, endMin) {
+    const { task, file } = ct;
+    const afterMidnight = startMin >= DAY_MIN;
+    const shift = afterMidnight ? DAY_MIN : 0;
+    const newStart = noteTime(startMin - shift);
+    const newEnd = noteTime(endMin - shift);
+    const targetDate = afterMidnight ? colDate.clone().add(1, "day") : colDate;
+    const sameNote = ct.offset === DAY_MIN === afterMidnight;
+    if (sameNote)
+      return this.commitTaskEdit(file, task, newStart, newEnd, task.checked);
+    const { plannerHeading } = this.plugin.settings;
+    const data = await this.app.vault.read(file);
+    const lines = data.split("\n");
+    if (lines[task.line] !== task.raw) {
+      new import_obsidian.Notice("My Agenda: note changed elsewhere, refreshing instead of saving.");
+      this.render();
+      return;
+    }
+    let target;
+    try {
+      target = await ensureNoteWithHeading(this.app, targetDate, plannerHeading);
+    } catch (e) {
+      new import_obsidian.Notice(`Could not create note: ${e}`);
+      this.render();
+      return;
+    }
+    const line = `- [${task.checked ? "x" : " "}] ${newStart} - ${newEnd} ${task.text}`;
+    const targetLines = (await this.app.vault.read(target)).split("\n");
+    targetLines.splice(findInsertionIndex(targetLines, plannerHeading), 0, line);
+    await this.app.vault.modify(target, targetLines.join("\n"));
+    lines.splice(task.line, 1);
+    await this.app.vault.modify(file, lines.join("\n"));
   }
   async commitTaskEdit(file, task, newStart, newEnd, newChecked) {
     const data = await this.app.vault.read(file);
@@ -760,8 +864,12 @@ var AgendaPlugin = class extends import_obsidian.Plugin {
     });
     this.addSettingTab(new AgendaSettingTab(this.app, this));
   }
-  onunload() {
-    this.app.workspace.detachLeavesOfType(VIEW_TYPE);
+  // Redraws open agendas after a setting that changes what they show.
+  refreshViews() {
+    for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE)) {
+      if (leaf.view instanceof AgendaView)
+        leaf.view.render();
+    }
   }
   async activateView(mode) {
     const { workspace } = this.app;
@@ -789,6 +897,10 @@ var AgendaPlugin = class extends import_obsidian.Plugin {
       log[raw.checklistDate] = raw.checklistDone.filter((id) => typeof id === "string");
     }
     this.settings.checklistLog = log;
+    const s = this.settings;
+    s.startHour = Math.max(0, Math.min(23, Math.round(Number(s.startHour) || 0)));
+    s.endHour = Math.max(s.startHour + 1, Math.min(s.startHour + 24, Math.round(Number(s.endHour) || 24)));
+    s.colorRules = Array.isArray(raw.colorRules) ? raw.colorRules.filter((r) => r && typeof r.match === "string" && typeof r.color === "string") : [];
     const loose = this.settings;
     for (const k of ["checklistDate", "checklistDone", "aiModel", "aiUrl"])
       delete loose[k];
@@ -811,16 +923,27 @@ var AgendaSettingTab = class extends import_obsidian.PluginSettingTab {
         await this.plugin.saveSettings();
       })
     );
-    new import_obsidian.Setting(containerEl).setName("Start hour").setDesc("First hour shown on the timeline (0\u201323).").addSlider(
-      (slider) => slider.setLimits(0, 23, 1).setValue(this.plugin.settings.startHour).setDynamicTooltip().onChange(async (value) => {
-        this.plugin.settings.startHour = value;
+    const st = this.plugin.settings;
+    const startOptions = {};
+    for (let h = 0; h <= 23; h++)
+      startOptions[String(h)] = hourLabel(h);
+    new import_obsidian.Setting(containerEl).setName("Day starts at").setDesc("The first hour the week timeline shows.").addDropdown(
+      (dropdown) => dropdown.addOptions(startOptions).setValue(String(st.startHour)).onChange(async (value) => {
+        st.startHour = Number(value);
+        st.endHour = Math.max(st.startHour + 1, Math.min(st.startHour + 24, st.endHour));
         await this.plugin.saveSettings();
+        this.plugin.refreshViews();
+        this.display();
       })
     );
-    new import_obsidian.Setting(containerEl).setName("End hour").setDesc("Last hour shown on the timeline (1\u201324).").addSlider(
-      (slider) => slider.setLimits(1, 24, 1).setValue(this.plugin.settings.endHour).setDynamicTooltip().onChange(async (value) => {
-        this.plugin.settings.endHour = value;
+    const endOptions = {};
+    for (let h = st.startHour + 1; h <= st.startHour + 24; h++)
+      endOptions[String(h)] = hourLabel(h);
+    new import_obsidian.Setting(containerEl).setName("Day ends at").setDesc("The last hour shown. It can run past midnight if you stay up late; tasks after midnight are saved in the next day's note.").addDropdown(
+      (dropdown) => dropdown.addOptions(endOptions).setValue(String(st.endHour)).onChange(async (value) => {
+        st.endHour = Number(value);
         await this.plugin.saveSettings();
+        this.plugin.refreshViews();
       })
     );
     new import_obsidian.Setting(containerEl).setName("Snap increment (minutes)").setDesc("Dragging, resizing, or clicking to create a task snaps to this many minutes.").addDropdown(
@@ -833,6 +956,38 @@ var AgendaSettingTab = class extends import_obsidian.PluginSettingTab {
       (dropdown) => dropdown.addOptions({ "15": "15", "30": "30", "45": "45", "60": "60" }).setValue(String(this.plugin.settings.defaultDurationMinutes)).onChange(async (value) => {
         this.plugin.settings.defaultDurationMinutes = Number(value);
         await this.plugin.saveSettings();
+      })
+    );
+    new import_obsidian.Setting(containerEl).setName("Colours").setDesc('Tasks that mention a word or #tag take its colour, e.g. "gym" or "#work". The first rule that matches wins.').setHeading();
+    const save = async () => {
+      await this.plugin.saveSettings();
+      this.plugin.refreshViews();
+    };
+    st.colorRules.forEach((rule, i) => {
+      new import_obsidian.Setting(containerEl).addText(
+        (text) => text.setPlaceholder("word or #tag").setValue(rule.match).onChange(async (value) => {
+          rule.match = value;
+          await save();
+        })
+      ).addColorPicker(
+        (picker) => picker.setValue(rule.color).onChange(async (value) => {
+          rule.color = value;
+          await save();
+        })
+      ).addExtraButton(
+        (button) => button.setIcon("trash-2").setTooltip("Remove").onClick(async () => {
+          st.colorRules.splice(i, 1);
+          await save();
+          this.display();
+        })
+      );
+    });
+    const PALETTE = ["#e5484d", "#f76b15", "#ffc53d", "#46a758", "#12a594", "#0090ff", "#8e4ec6", "#d6409f"];
+    new import_obsidian.Setting(containerEl).addButton(
+      (button) => button.setButtonText("Add colour").onClick(async () => {
+        st.colorRules.push({ match: "", color: PALETTE[st.colorRules.length % PALETTE.length] });
+        await this.plugin.saveSettings();
+        this.display();
       })
     );
   }

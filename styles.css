@@ -786,7 +786,10 @@
 	transition: opacity 160ms, transform 260ms var(--dp-ease);
 }
 
-.dp-cl-done .dp-cl-check {
+/* Ticked: filled with the accent yellow (the same as the + below). The
+   selector has to outrank `.dp-container button.dp-cl-check`, which sets
+   the empty state's transparent background. */
+.dp-container .dp-cl-done button.dp-cl-check {
 	background: var(--dp-tint);
 	border-color: var(--dp-tint);
 }

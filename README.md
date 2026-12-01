@@ -9,6 +9,8 @@ A local reimplementation of the core loop of the "Day Planner" community plugin:
 - **Click-to-create** — click any empty spot on a Week timeline, type, and it creates a new timed task right there, no need to leave the sidebar.
 - **Drag to move / resize** — drag a task block to shift its time, or drag the bottom handle to resize just the end time.
 - **Sticky headers** — the day/date header row and hour-label gutter stay pinned while you scroll.
+- **Your own hours** — the day can start and end whenever you like, including past midnight for night owls (e.g. 10:00 until 3:00 the next morning). Tasks after midnight are saved in the next day's note at their real time, and you can drag a task across midnight.
+- **Colours** — give a word or `#tag` a colour, and every task that mentions it takes that colour, in the week timeline and on the month dots.
 - **Live refresh** — the view updates automatically whenever the underlying notes change on disk.
 
 ## On-disk format
@@ -33,9 +35,10 @@ Notes are located by matching your vault's configured Daily Notes filename forma
 ## Settings
 
 - **Planner heading** — heading text to match (default `Day planner`).
-- **Start hour / End hour** — timeline bounds (default 6–24).
+- **Day starts at / Day ends at** — the hours the week timeline shows (default 6:00 to midnight). The end can be up to 24 hours after the start, so it can run past midnight.
 - **Snap increment** — minutes to snap drag/resize/click-to-create to (default 10).
 - **Default task duration** — length of a newly click-created task (default 30 min).
+- **Colours** — rules pairing a word or `#tag` with a colour. Words match whole words, any case (`gym` matches "Gym session" but not "gymnastics"); tags match exactly. The first matching rule wins.
 
 ## Development
 
