@@ -15,12 +15,12 @@ import {
 type Moment = ReturnType<typeof moment>;
 type ViewMode = 'week' | 'month';
 
-const VIEW_TYPE = 'my-agenda-view';
+const VIEW_TYPE = 'horae-view';
 const PIXELS_PER_MINUTE = 2; // 120px per hour
 const MIN_BLOCK_HEIGHT = 16;
 const REFRESH_DEBOUNCE_MS = 400;
 
-interface AgendaSettings {
+interface HoraeSettings {
 	plannerHeading: string;
 	// Where new daily notes go; {…} is a date format. Empty = the Daily Notes folder.
 	newNoteFolder: string;
@@ -50,7 +50,7 @@ interface ChecklistItem {
 	text: string;
 }
 
-const DEFAULT_SETTINGS: AgendaSettings = {
+const DEFAULT_SETTINGS: HoraeSettings = {
 	plannerHeading: 'Day planner',
 	newNoteFolder: '',
 	startHour: 6,
@@ -293,8 +293,8 @@ function findInsertionIndex(lines: string[], heading: string): number {
 	return lastIdx + 1;
 }
 
-class AgendaView extends ItemView {
-	plugin: AgendaPlugin;
+class HoraeView extends ItemView {
+	plugin: HoraePlugin;
 	viewMode: ViewMode = 'week';
 	targetDate: Moment = moment().startOf('day');
 	// The day the checklist shows: today, or a day picked in the month grid.
@@ -316,7 +316,7 @@ class AgendaView extends ItemView {
 	checklistEl!: HTMLDivElement;
 	rootEl!: HTMLElement;
 
-	constructor(leaf: WorkspaceLeaf, plugin: AgendaPlugin) {
+	constructor(leaf: WorkspaceLeaf, plugin: HoraePlugin) {
 		super(leaf);
 		this.plugin = plugin;
 	}
@@ -326,7 +326,7 @@ class AgendaView extends ItemView {
 	}
 
 	getDisplayText(): string {
-		return 'My Agenda';
+		return 'Horae';
 	}
 
 	getIcon(): string {
@@ -951,7 +951,7 @@ class AgendaView extends ItemView {
 		const data = await this.app.vault.read(file);
 		const lines = data.split('\n');
 		if (lines[task.line] !== task.raw) {
-			new Notice('My Agenda: note changed elsewhere, refreshing instead of saving.');
+			new Notice('Horae: the note changed elsewhere, so it was refreshed instead of saved.');
 			this.render();
 			return;
 		}
@@ -976,7 +976,7 @@ class AgendaView extends ItemView {
 		const lines = data.split('\n');
 
 		if (lines[task.line] !== task.raw) {
-			new Notice('My Agenda: note changed elsewhere, refreshing instead of saving.');
+			new Notice('Horae: the note changed elsewhere, so it was refreshed instead of saved.');
 			this.render();
 			return;
 		}
@@ -987,46 +987,46 @@ class AgendaView extends ItemView {
 	}
 }
 
-interface AgendaPluginInterface {
-	settings: AgendaSettings;
+interface HoraePluginInterface {
+	settings: HoraeSettings;
 }
 
-export default class AgendaPlugin extends Plugin implements AgendaPluginInterface {
-	settings: AgendaSettings = DEFAULT_SETTINGS;
+export default class HoraePlugin extends Plugin implements HoraePluginInterface {
+	settings: HoraeSettings = DEFAULT_SETTINGS;
 
 	async onload(): Promise<void> {
 		await this.loadSettings();
 
-		this.registerView(VIEW_TYPE, (leaf) => new AgendaView(leaf, this));
+		this.registerView(VIEW_TYPE, (leaf) => new HoraeView(leaf, this));
 
-		this.addRibbonIcon('calendar-clock', 'Open My Agenda', () => {
+		this.addRibbonIcon('calendar-clock', 'Open Horae', () => {
 			this.activateView();
 		});
 
 		this.addCommand({
-			id: 'open-my-agenda',
+			id: 'open',
 			name: 'Open',
 			callback: () => this.activateView(),
 		});
 
 		this.addCommand({
-			id: 'my-agenda-show-week',
+			id: 'show-week-view',
 			name: 'Show week view',
 			callback: () => this.activateView('week'),
 		});
 		this.addCommand({
-			id: 'my-agenda-show-month',
+			id: 'show-month-view',
 			name: 'Show month view',
 			callback: () => this.activateView('month'),
 		});
 
-		this.addSettingTab(new AgendaSettingTab(this.app, this));
+		this.addSettingTab(new HoraeSettingTab(this.app, this));
 	}
 
 	// Redraws open agendas after a setting that changes what they show.
 	refreshViews(): void {
 		for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE)) {
-			if (leaf.view instanceof AgendaView) leaf.view.render();
+			if (leaf.view instanceof HoraeView) leaf.view.render();
 		}
 	}
 
@@ -1038,7 +1038,7 @@ export default class AgendaPlugin extends Plugin implements AgendaPluginInterfac
 			await leaf.setViewState({ type: VIEW_TYPE, active: true });
 		}
 		workspace.revealLeaf(leaf);
-		if (mode && leaf.view instanceof AgendaView) {
+		if (mode && leaf.view instanceof HoraeView) {
 			leaf.view.setMode(mode);
 		}
 	}
@@ -1075,10 +1075,10 @@ export default class AgendaPlugin extends Plugin implements AgendaPluginInterfac
 	}
 }
 
-class AgendaSettingTab extends PluginSettingTab {
-	plugin: AgendaPlugin;
+class HoraeSettingTab extends PluginSettingTab {
+	plugin: HoraePlugin;
 
-	constructor(app: App, plugin: AgendaPlugin) {
+	constructor(app: App, plugin: HoraePlugin) {
 		super(app, plugin);
 		this.plugin = plugin;
 	}

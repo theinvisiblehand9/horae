@@ -1,6 +1,8 @@
-# My Agenda
+# Horae
 
-A week and month planner for Obsidian, built on the daily notes you already keep. Your schedule is plain Markdown tasks in each day's note; My Agenda lays them out as a calendar you can click, drag and colour.
+*Horae* is Latin for "the hours".
+
+A week and month planner for Obsidian, built on the daily notes you already keep. Your schedule is plain Markdown tasks in each day's note; Horae lays them out as a calendar you can click, drag and colour.
 
 ## Features
 
@@ -39,13 +41,13 @@ Daily notes are found by your **Daily notes** filename format, wherever they sit
 
 ## Commands
 
-- **My Agenda: Open**
-- **My Agenda: Show week view**
-- **My Agenda: Show month view**
+- **Horae: Open**
+- **Horae: Show week view**
+- **Horae: Show month view**
 
 ## Install by hand
 
-Copy `main.js`, `manifest.json` and `styles.css` from the latest release into `<your vault>/.obsidian/plugins/my-agenda/`, then turn on My Agenda in **Settings → Community plugins**.
+Copy `main.js`, `manifest.json` and `styles.css` from the latest release into `<your vault>/.obsidian/plugins/horae/`, then turn on Horae in **Settings → Community plugins**.
 
 ## Build
 

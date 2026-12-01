@@ -2,7 +2,7 @@ import esbuild from 'esbuild';
 import process from 'process';
 import builtins from 'builtin-modules';
 
-const banner = `/* my-agenda — built from src/main.ts, do not edit main.js by hand */`;
+const banner = `/* horae — built from src/main.ts, do not edit main.js by hand */`;
 
 const mode = process.argv[2]; // 'watch' | 'production' | undefined
 const watch = mode === 'watch';

@@ -1,7 +1,7 @@
 {
-  "id": "my-agenda",
-  "name": "My Agenda",
-  "version": "0.5.0",
+  "id": "horae",
+  "name": "Horae",
+  "version": "0.6.0",
   "minAppVersion": "1.4.0",
   "description": "A week and month planner for the timed tasks in your daily notes, with your own hours and colours.",
   "author": "Soren",

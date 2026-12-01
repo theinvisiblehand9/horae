@@ -1,4 +1,4 @@
-/* my-agenda — built from src/main.ts, do not edit main.js by hand */
+/* horae — built from src/main.ts, do not edit main.js by hand */
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 var __getOwnPropNames = Object.getOwnPropertyNames;
@@ -20,11 +20,11 @@ var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: tru
 // src/main.ts
 var main_exports = {};
 __export(main_exports, {
-  default: () => AgendaPlugin
+  default: () => HoraePlugin
 });
 module.exports = __toCommonJS(main_exports);
 var import_obsidian = require("obsidian");
-var VIEW_TYPE = "my-agenda-view";
+var VIEW_TYPE = "horae-view";
 var PIXELS_PER_MINUTE = 2;
 var MIN_BLOCK_HEIGHT = 16;
 var REFRESH_DEBOUNCE_MS = 400;
@@ -214,7 +214,7 @@ function findInsertionIndex(lines, heading) {
   }
   return lastIdx + 1;
 }
-var AgendaView = class extends import_obsidian.ItemView {
+var HoraeView = class extends import_obsidian.ItemView {
   constructor(leaf, plugin) {
     super(leaf);
     this.viewMode = "week";
@@ -233,7 +233,7 @@ var AgendaView = class extends import_obsidian.ItemView {
     return VIEW_TYPE;
   }
   getDisplayText() {
-    return "My Agenda";
+    return "Horae";
   }
   getIcon() {
     return "calendar-clock";
@@ -807,7 +807,7 @@ var AgendaView = class extends import_obsidian.ItemView {
     const data = await this.app.vault.read(file);
     const lines = data.split("\n");
     if (lines[task.line] !== task.raw) {
-      new import_obsidian.Notice("My Agenda: note changed elsewhere, refreshing instead of saving.");
+      new import_obsidian.Notice("Horae: the note changed elsewhere, so it was refreshed instead of saved.");
       this.render();
       return;
     }
@@ -830,7 +830,7 @@ var AgendaView = class extends import_obsidian.ItemView {
     const data = await this.app.vault.read(file);
     const lines = data.split("\n");
     if (lines[task.line] !== task.raw) {
-      new import_obsidian.Notice("My Agenda: note changed elsewhere, refreshing instead of saving.");
+      new import_obsidian.Notice("Horae: the note changed elsewhere, so it was refreshed instead of saved.");
       this.render();
       return;
     }
@@ -839,38 +839,38 @@ var AgendaView = class extends import_obsidian.ItemView {
     await this.app.vault.modify(file, lines.join("\n"));
   }
 };
-var AgendaPlugin = class extends import_obsidian.Plugin {
+var HoraePlugin = class extends import_obsidian.Plugin {
   constructor() {
     super(...arguments);
     this.settings = DEFAULT_SETTINGS;
   }
   async onload() {
     await this.loadSettings();
-    this.registerView(VIEW_TYPE, (leaf) => new AgendaView(leaf, this));
-    this.addRibbonIcon("calendar-clock", "Open My Agenda", () => {
+    this.registerView(VIEW_TYPE, (leaf) => new HoraeView(leaf, this));
+    this.addRibbonIcon("calendar-clock", "Open Horae", () => {
       this.activateView();
     });
     this.addCommand({
-      id: "open-my-agenda",
+      id: "open",
       name: "Open",
       callback: () => this.activateView()
     });
     this.addCommand({
-      id: "my-agenda-show-week",
+      id: "show-week-view",
       name: "Show week view",
       callback: () => this.activateView("week")
     });
     this.addCommand({
-      id: "my-agenda-show-month",
+      id: "show-month-view",
       name: "Show month view",
       callback: () => this.activateView("month")
     });
-    this.addSettingTab(new AgendaSettingTab(this.app, this));
+    this.addSettingTab(new HoraeSettingTab(this.app, this));
   }
   // Redraws open agendas after a setting that changes what they show.
   refreshViews() {
     for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE)) {
-      if (leaf.view instanceof AgendaView)
+      if (leaf.view instanceof HoraeView)
         leaf.view.render();
     }
   }
@@ -882,7 +882,7 @@ var AgendaPlugin = class extends import_obsidian.Plugin {
       await leaf.setViewState({ type: VIEW_TYPE, active: true });
     }
     workspace.revealLeaf(leaf);
-    if (mode && leaf.view instanceof AgendaView) {
+    if (mode && leaf.view instanceof HoraeView) {
       leaf.view.setMode(mode);
     }
   }
@@ -914,7 +914,7 @@ var AgendaPlugin = class extends import_obsidian.Plugin {
     await this.saveData(this.settings);
   }
 };
-var AgendaSettingTab = class extends import_obsidian.PluginSettingTab {
+var HoraeSettingTab = class extends import_obsidian.PluginSettingTab {
   constructor(app, plugin) {
     super(app, plugin);
     this.plugin = plugin;
