@@ -1,8 +1,8 @@
 {
   "id": "horae",
   "name": "Horae",
-  "version": "0.6.2",
-  "minAppVersion": "1.4.0",
+  "version": "0.6.3",
+  "minAppVersion": "1.7.2",
   "description": "A week and month planner for the timed tasks in your daily notes, with your own hours and colours.",
   "author": "Soren",
   "isDesktopOnly": false

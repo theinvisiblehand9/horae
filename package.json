@@ -1,20 +1,23 @@
 {
   "name": "horae",
-  "version": "0.6.2",
+  "version": "0.6.3",
   "description": "A week and month planner for the timed tasks in your daily notes, with your own hours and colours.",
   "main": "main.js",
   "scripts": {
     "dev": "node esbuild.config.mjs watch",
     "build": "tsc -noEmit -skipLibCheck && node esbuild.config.mjs",
-    "build:prod": "tsc -noEmit -skipLibCheck && node esbuild.config.mjs production"
+    "build:prod": "tsc -noEmit -skipLibCheck && node esbuild.config.mjs production",
+    "lint": "eslint ."
   },
   "author": "Soren",
   "license": "MIT",
   "devDependencies": {
     "@types/node": "^20.11.0",
-    "builtin-modules": "^3.3.0",
     "esbuild": "^0.20.0",
+    "eslint": "9.39.5",
+    "eslint-plugin-obsidianmd": "0.6.0",
     "obsidian": "^1.5.7",
-    "typescript": "^5.4.0"
+    "typescript": "^5.4.0",
+    "typescript-eslint": "8.74.0"
   }
 }

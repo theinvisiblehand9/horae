@@ -143,10 +143,13 @@ function parsePlannerTasks(content, heading) {
   }
   return { tasks, headingFound: true, headingIdx, headingLevel };
 }
-function getDailyNoteFormat(app) {
+function dailyNotesOptions(app) {
   var _a, _b, _c, _d;
-  const dailyNotes = (_b = (_a = app.internalPlugins) == null ? void 0 : _a.getPluginById) == null ? void 0 : _b.call(_a, "daily-notes");
-  return ((_d = (_c = dailyNotes == null ? void 0 : dailyNotes.instance) == null ? void 0 : _c.options) == null ? void 0 : _d.format) || "YYYY-MM-DD";
+  const internal = app.internalPlugins;
+  return (_d = (_c = (_b = (_a = internal == null ? void 0 : internal.getPluginById) == null ? void 0 : _a.call(internal, "daily-notes")) == null ? void 0 : _b.instance) == null ? void 0 : _c.options) != null ? _d : {};
+}
+function getDailyNoteFormat(app) {
+  return dailyNotesOptions(app).format || "YYYY-MM-DD";
 }
 function findNoteFileForDate(app, date) {
   const name = date.format(getDailyNoteFormat(app));
@@ -154,12 +157,11 @@ function findNoteFileForDate(app, date) {
   return file && file.extension === "md" ? file : null;
 }
 function newNoteFolder(app, date, setting) {
-  var _a, _b, _c, _d, _e;
+  var _a;
   const custom = setting.trim();
   if (custom)
     return (0, import_obsidian.normalizePath)(custom.replace(/\{([^}]+)\}/g, (_, f) => date.format(f)));
-  const dailyNotes = (_b = (_a = app.internalPlugins) == null ? void 0 : _a.getPluginById) == null ? void 0 : _b.call(_a, "daily-notes");
-  const folder = ((_e = (_d = (_c = dailyNotes == null ? void 0 : dailyNotes.instance) == null ? void 0 : _c.options) == null ? void 0 : _d.folder) != null ? _e : "").trim();
+  const folder = ((_a = dailyNotesOptions(app).folder) != null ? _a : "").trim();
   return folder ? (0, import_obsidian.normalizePath)(folder) : "";
 }
 async function createNoteFileForDate(app, date, plannerHeading, folderSetting) {
@@ -251,21 +253,21 @@ var HoraeView = class extends import_obsidian.ItemView {
     (0, import_obsidian.setIcon)(prevBtn, "chevron-left");
     prevBtn.addEventListener("click", () => {
       this.targetDate = this.targetDate.clone().subtract(1, this.viewMode);
-      this.render("back");
+      void this.render("back");
     });
     this.todayBtn = nav.createEl("button", { cls: "dp-today-btn", text: "Today" });
     this.todayBtn.addEventListener("click", () => {
       const before = this.targetDate;
       this.targetDate = (0, import_obsidian.moment)().startOf("day");
       this.checklistDay = (0, import_obsidian.moment)().startOf("day");
-      this.render(this.targetDate.isBefore(before) ? "back" : "forward");
+      void this.render(this.targetDate.isBefore(before) ? "back" : "forward");
       this.renderChecklist();
     });
     const nextBtn = nav.createEl("button", { cls: "dp-nav-btn", attr: { "aria-label": "Next" } });
     (0, import_obsidian.setIcon)(nextBtn, "chevron-right");
     nextBtn.addEventListener("click", () => {
       this.targetDate = this.targetDate.clone().add(1, this.viewMode);
-      this.render("forward");
+      void this.render("forward");
     });
     this.modeSwitchEl = this.headerEl.createDiv({ cls: "dp-mode-switch" });
     this.modeSwitchEl.createDiv({ cls: "dp-mode-thumb" });
@@ -275,14 +277,14 @@ var HoraeView = class extends import_obsidian.ItemView {
     this.monthModeBtn.addEventListener("click", () => this.setMode("month"));
     this.bodyEl = container.createDiv({ cls: "dp-body" });
     this.checklistEl = container.createDiv({ cls: "dp-checklist" });
-    this.render();
+    void this.render();
     this.renderChecklist();
     const scheduleRefresh = () => {
       if (this.editingInline)
         return;
       if (this.refreshTimer)
         window.clearTimeout(this.refreshTimer);
-      this.refreshTimer = window.setTimeout(() => this.render(), REFRESH_DEBOUNCE_MS);
+      this.refreshTimer = window.setTimeout(() => void this.render(), REFRESH_DEBOUNCE_MS);
     };
     this.registerEvent(this.app.vault.on("modify", () => scheduleRefresh()));
     this.registerEvent(this.app.vault.on("rename", () => scheduleRefresh()));
@@ -297,7 +299,7 @@ var HoraeView = class extends import_obsidian.ItemView {
         this.lastToday = today;
         this.renderChecklist();
         if (this.viewMode === "month")
-          this.render();
+          void this.render();
       }
     }, 6e4);
   }
@@ -311,12 +313,12 @@ var HoraeView = class extends import_obsidian.ItemView {
     if (mode === this.viewMode)
       return;
     this.viewMode = mode;
-    this.render(mode === "month" ? "back" : "forward");
+    void this.render(mode === "month" ? "back" : "forward");
   }
   goToWeek(date) {
     this.targetDate = date.clone().startOf("day");
     this.viewMode = "week";
-    this.render("forward");
+    void this.render("forward");
   }
   updateHeader() {
     this.weekModeBtn.toggleClass("dp-mode-btn-active", this.viewMode === "week");
@@ -403,7 +405,7 @@ var HoraeView = class extends import_obsidian.ItemView {
       col.addEventListener("click", (evt) => {
         if (evt.target !== col)
           return;
-        this.beginCreateTask(col, d, boundMin, evt);
+        void this.beginCreateTask(col, d, boundMin, evt);
       });
     });
   }
@@ -508,7 +510,7 @@ var HoraeView = class extends import_obsidian.ItemView {
       const text = row.createDiv({ cls: "dp-cl-text", text: item.text, attr: { title: "Double-click to rename" } });
       const remove = row.createEl("button", { cls: "dp-cl-remove", attr: { "aria-label": "Remove" } });
       (0, import_obsidian.setIcon)(remove, "x");
-      check.addEventListener("click", async () => {
+      check.addEventListener("click", () => void (async () => {
         if (isFuture)
           return;
         const nowDone = !doneIds().includes(item.id);
@@ -517,8 +519,8 @@ var HoraeView = class extends import_obsidian.ItemView {
         check.setAttr("aria-label", nowDone ? "Untick" : "Tick");
         updateCount();
         await this.plugin.saveSettings();
-      });
-      remove.addEventListener("click", async () => {
+      })());
+      remove.addEventListener("click", () => void (async () => {
         s.checklist = s.checklist.filter((i) => i.id !== item.id);
         for (const k of Object.keys(s.checklistLog)) {
           const left = s.checklistLog[k].filter((id) => id !== item.id);
@@ -530,7 +532,7 @@ var HoraeView = class extends import_obsidian.ItemView {
         await this.plugin.saveSettings();
         row.addClass("dp-cl-leaving");
         window.setTimeout(() => this.renderChecklist(), 180);
-      });
+      })());
       text.addEventListener("dblclick", () => {
         const input2 = createEl("input", { type: "text", cls: "dp-cl-input", value: item.text });
         text.replaceWith(input2);
@@ -568,7 +570,7 @@ var HoraeView = class extends import_obsidian.ItemView {
       cls: "dp-cl-input",
       attr: { placeholder: s.checklist.length ? "Add item" : "Add something you do every day" }
     });
-    input.addEventListener("keydown", async (e) => {
+    input.addEventListener("keydown", (e) => void (async () => {
       if (e.key === "Enter") {
         e.preventDefault();
         const v = input.value.trim();
@@ -581,7 +583,7 @@ var HoraeView = class extends import_obsidian.ItemView {
         input.value = "";
         input.blur();
       }
-    });
+    })());
     if (focusAdd)
       input.focus();
   }
@@ -634,7 +636,7 @@ var HoraeView = class extends import_obsidian.ItemView {
       const idx = freshLines.indexOf(marker);
       if (idx === -1) {
         this.editingInline = false;
-        this.render();
+        void this.render();
         return;
       }
       if (!trimmed) {
@@ -644,7 +646,7 @@ var HoraeView = class extends import_obsidian.ItemView {
       }
       await this.app.vault.modify(file, freshLines.join("\n"));
       this.editingInline = false;
-      this.render();
+      void this.render();
     };
     input.addEventListener("keydown", (e) => {
       if (e.key === "Enter") {
@@ -656,7 +658,7 @@ var HoraeView = class extends import_obsidian.ItemView {
         input.blur();
       }
     });
-    input.addEventListener("blur", () => commit(input.value));
+    input.addEventListener("blur", () => void commit(input.value));
     input.focus();
   }
   // ---------- Shared rendering helpers ----------
@@ -695,10 +697,10 @@ var HoraeView = class extends import_obsidian.ItemView {
     else if (date.isSame(now.clone().subtract(1, "day"), "day") && nowMin + DAY_MIN <= endMin)
       at = nowMin + DAY_MIN;
     if (at === null) {
-      el.style.display = "none";
+      el.hide();
       return;
     }
-    el.style.display = "block";
+    el.show();
     el.style.top = `${(at - startMin) * PIXELS_PER_MINUTE}px`;
   }
   refreshNowLines() {
@@ -722,7 +724,7 @@ var HoraeView = class extends import_obsidian.ItemView {
     checkbox.checked = task.checked;
     checkbox.addEventListener("click", (evt) => {
       evt.stopPropagation();
-      this.commitTaskEdit(file, task, task.start, task.end, checkbox.checked);
+      void this.commitTaskEdit(file, task, task.start, task.end, checkbox.checked);
     });
     const label = block.createDiv({ cls: "dp-task-label" });
     if (!compact)
@@ -739,6 +741,8 @@ var HoraeView = class extends import_obsidian.ItemView {
       const duration = origEnd - origStart;
       const startY = downEvt.clientY;
       block.addClass("dp-task-lifted");
+      let pendingStart = origStart;
+      let pendingEnd = origEnd;
       const onMove = (moveEvt) => {
         const deltaMin = snap((moveEvt.clientY - startY) / PIXELS_PER_MINUTE, snapMinutes);
         let newStart = origStart + deltaMin;
@@ -748,17 +752,14 @@ var HoraeView = class extends import_obsidian.ItemView {
         const timeEl = label.querySelector(".dp-task-time");
         if (timeEl)
           timeEl.textContent = `${noteTime(newStart)}\u2013${noteTime(newEnd)}`;
-        block._pendingStart = newStart;
-        block._pendingEnd = newEnd;
+        pendingStart = newStart;
+        pendingEnd = newEnd;
       };
       const onUp = () => {
-        var _a, _b;
         window.removeEventListener("pointermove", onMove);
         window.removeEventListener("pointerup", onUp);
-        const newStart = (_a = block._pendingStart) != null ? _a : origStart;
-        const newEnd = (_b = block._pendingEnd) != null ? _b : origEnd;
-        if (newStart !== origStart)
-          void this.saveTaskAt(ct, colDate, newStart, newEnd);
+        if (pendingStart !== origStart)
+          void this.saveTaskAt(ct, colDate, pendingStart, pendingEnd);
       };
       window.addEventListener("pointermove", onMove);
       window.addEventListener("pointerup", onUp);
@@ -768,6 +769,7 @@ var HoraeView = class extends import_obsidian.ItemView {
       downEvt.stopPropagation();
       const origEnd = endMin;
       const startY = downEvt.clientY;
+      let pendingEnd = origEnd;
       const onMove = (moveEvt) => {
         const deltaMin = snap((moveEvt.clientY - startY) / PIXELS_PER_MINUTE, snapMinutes);
         let newEnd = origEnd + deltaMin;
@@ -776,15 +778,13 @@ var HoraeView = class extends import_obsidian.ItemView {
         const timeEl = label.querySelector(".dp-task-time");
         if (timeEl)
           timeEl.textContent = `${noteTime(startMin)}\u2013${noteTime(newEnd)}`;
-        block._pendingEnd = newEnd;
+        pendingEnd = newEnd;
       };
       const onUp = () => {
-        var _a;
         window.removeEventListener("pointermove", onMove);
         window.removeEventListener("pointerup", onUp);
-        const newEnd = (_a = block._pendingEnd) != null ? _a : origEnd;
-        if (newEnd !== origEnd)
-          void this.saveTaskAt(ct, colDate, startMin, newEnd);
+        if (pendingEnd !== origEnd)
+          void this.saveTaskAt(ct, colDate, startMin, pendingEnd);
       };
       window.addEventListener("pointermove", onMove);
       window.addEventListener("pointerup", onUp);
@@ -808,7 +808,7 @@ var HoraeView = class extends import_obsidian.ItemView {
     const lines = data.split("\n");
     if (lines[task.line] !== task.raw) {
       new import_obsidian.Notice("Horae: the note changed elsewhere, so it was refreshed instead of saved.");
-      this.render();
+      void this.render();
       return;
     }
     let target;
@@ -816,7 +816,7 @@ var HoraeView = class extends import_obsidian.ItemView {
       target = await ensureNoteWithHeading(this.app, targetDate, plannerHeading, this.plugin.settings.newNoteFolder);
     } catch (e) {
       new import_obsidian.Notice(`Could not create note: ${e}`);
-      this.render();
+      void this.render();
       return;
     }
     const line = `- [${task.checked ? "x" : " "}] ${newStart} - ${newEnd} ${task.text}`;
@@ -831,7 +831,7 @@ var HoraeView = class extends import_obsidian.ItemView {
     const lines = data.split("\n");
     if (lines[task.line] !== task.raw) {
       new import_obsidian.Notice("Horae: the note changed elsewhere, so it was refreshed instead of saved.");
-      this.render();
+      void this.render();
       return;
     }
     const checkedChar = newChecked ? "x" : " ";
@@ -848,7 +848,7 @@ var HoraePlugin = class extends import_obsidian.Plugin {
     await this.loadSettings();
     this.registerView(VIEW_TYPE, (leaf) => new HoraeView(leaf, this));
     this.addRibbonIcon("calendar-clock", "Open Horae", () => {
-      this.activateView();
+      void this.activateView();
     });
     this.addCommand({
       id: "open",
@@ -871,7 +871,7 @@ var HoraePlugin = class extends import_obsidian.Plugin {
   refreshViews() {
     for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE)) {
       if (leaf.view instanceof HoraeView)
-        leaf.view.render();
+        void leaf.view.render();
     }
   }
   async activateView(mode) {
@@ -881,7 +881,7 @@ var HoraePlugin = class extends import_obsidian.Plugin {
       leaf = workspace.getRightLeaf(false);
       await leaf.setViewState({ type: VIEW_TYPE, active: true });
     }
-    workspace.revealLeaf(leaf);
+    await workspace.revealLeaf(leaf);
     if (mode && leaf.view instanceof HoraeView) {
       leaf.view.setMode(mode);
     }

@@ -211,9 +211,22 @@ function parsePlannerTasks(
 
 // A day's note is found by the core Daily Notes filename format, wherever it
 // lives in the vault, so notes sorted into subfolders are still found.
+// The core Daily Notes plugin's settings. They aren't in Obsidian's public
+// API, so this reads them defensively and falls back to the defaults.
+interface DailyNotesOptions {
+	format?: string;
+	folder?: string;
+}
+interface InternalPlugins {
+	getPluginById?: (id: string) => { instance?: { options?: DailyNotesOptions } } | null;
+}
+function dailyNotesOptions(app: App): DailyNotesOptions {
+	const internal = (app as unknown as { internalPlugins?: InternalPlugins }).internalPlugins;
+	return internal?.getPluginById?.('daily-notes')?.instance?.options ?? {};
+}
+
 function getDailyNoteFormat(app: App): string {
-	const dailyNotes = (app as any).internalPlugins?.getPluginById?.('daily-notes');
-	return dailyNotes?.instance?.options?.format || 'YYYY-MM-DD';
+	return dailyNotesOptions(app).format || 'YYYY-MM-DD';
 }
 
 // Looks the note up by name the way Obsidian resolves a [[link]], so it's
@@ -230,8 +243,7 @@ function findNoteFileForDate(app: App, date: Moment): TFile | null {
 function newNoteFolder(app: App, date: Moment, setting: string): string {
 	const custom = setting.trim();
 	if (custom) return normalizePath(custom.replace(/\{([^}]+)\}/g, (_, f: string) => date.format(f)));
-	const dailyNotes = (app as any).internalPlugins?.getPluginById?.('daily-notes');
-	const folder: string = (dailyNotes?.instance?.options?.folder ?? '').trim();
+	const folder = (dailyNotesOptions(app).folder ?? '').trim();
 	return folder ? normalizePath(folder) : '';
 }
 
@@ -352,21 +364,21 @@ class HoraeView extends ItemView {
 		setIcon(prevBtn, 'chevron-left');
 		prevBtn.addEventListener('click', () => {
 			this.targetDate = this.targetDate.clone().subtract(1, this.viewMode);
-			this.render('back');
+			void this.render('back');
 		});
 		this.todayBtn = nav.createEl('button', { cls: 'dp-today-btn', text: 'Today' });
 		this.todayBtn.addEventListener('click', () => {
 			const before = this.targetDate;
 			this.targetDate = moment().startOf('day');
 			this.checklistDay = moment().startOf('day');
-			this.render(this.targetDate.isBefore(before) ? 'back' : 'forward');
+			void this.render(this.targetDate.isBefore(before) ? 'back' : 'forward');
 			this.renderChecklist();
 		});
 		const nextBtn = nav.createEl('button', { cls: 'dp-nav-btn', attr: { 'aria-label': 'Next' } });
 		setIcon(nextBtn, 'chevron-right');
 		nextBtn.addEventListener('click', () => {
 			this.targetDate = this.targetDate.clone().add(1, this.viewMode);
-			this.render('forward');
+			void this.render('forward');
 		});
 
 		this.modeSwitchEl = this.headerEl.createDiv({ cls: 'dp-mode-switch' });
@@ -379,13 +391,13 @@ class HoraeView extends ItemView {
 		this.bodyEl = container.createDiv({ cls: 'dp-body' });
 		this.checklistEl = container.createDiv({ cls: 'dp-checklist' });
 
-		this.render();
+		void this.render();
 		this.renderChecklist();
 
 		const scheduleRefresh = () => {
 			if (this.editingInline) return; // don't let our own in-progress task-creation write trigger a refresh mid-edit
 			if (this.refreshTimer) window.clearTimeout(this.refreshTimer);
-			this.refreshTimer = window.setTimeout(() => this.render(), REFRESH_DEBOUNCE_MS);
+			this.refreshTimer = window.setTimeout(() => void this.render(), REFRESH_DEBOUNCE_MS);
 		};
 		this.registerEvent(this.app.vault.on('modify', () => scheduleRefresh()));
 		this.registerEvent(this.app.vault.on('rename', () => scheduleRefresh()));
@@ -401,7 +413,7 @@ class HoraeView extends ItemView {
 				if (this.checklistDay.format('YYYY-MM-DD') === this.lastToday) this.checklistDay = moment().startOf('day');
 				this.lastToday = today;
 				this.renderChecklist();
-				if (this.viewMode === 'month') this.render();
+				if (this.viewMode === 'month') void this.render();
 			}
 		}, 60_000);
 	}
@@ -414,13 +426,13 @@ class HoraeView extends ItemView {
 	setMode(mode: ViewMode): void {
 		if (mode === this.viewMode) return;
 		this.viewMode = mode;
-		this.render(mode === 'month' ? 'back' : 'forward');
+		void this.render(mode === 'month' ? 'back' : 'forward');
 	}
 
 	goToWeek(date: Moment): void {
 		this.targetDate = date.clone().startOf('day');
 		this.viewMode = 'week';
-		this.render('forward');
+		void this.render('forward');
 	}
 
 	updateHeader(): void {
@@ -523,7 +535,7 @@ class HoraeView extends ItemView {
 
 			col.addEventListener('click', (evt: MouseEvent) => {
 				if (evt.target !== col) return;
-				this.beginCreateTask(col, d, boundMin, evt);
+				void this.beginCreateTask(col, d, boundMin, evt);
 			});
 		});
 	}
@@ -634,7 +646,7 @@ class HoraeView extends ItemView {
 			const remove = row.createEl('button', { cls: 'dp-cl-remove', attr: { 'aria-label': 'Remove' } });
 			setIcon(remove, 'x');
 
-			check.addEventListener('click', async () => {
+			check.addEventListener('click', () => void (async () => {
 				if (isFuture) return;
 				const nowDone = !doneIds().includes(item.id);
 				setDone(nowDone ? [...doneIds(), item.id] : doneIds().filter((id) => id !== item.id));
@@ -642,8 +654,8 @@ class HoraeView extends ItemView {
 				check.setAttr('aria-label', nowDone ? 'Untick' : 'Tick');
 				updateCount();
 				await this.plugin.saveSettings();
-			});
-			remove.addEventListener('click', async () => {
+			})());
+			remove.addEventListener('click', () => void (async () => {
 				// Removing takes the item off the list for every day, ticks included.
 				s.checklist = s.checklist.filter((i) => i.id !== item.id);
 				for (const k of Object.keys(s.checklistLog)) {
@@ -654,7 +666,7 @@ class HoraeView extends ItemView {
 				await this.plugin.saveSettings();
 				row.addClass('dp-cl-leaving');
 				window.setTimeout(() => this.renderChecklist(), 180);
-			});
+			})());
 			text.addEventListener('dblclick', () => {
 				const input = createEl('input', { type: 'text', cls: 'dp-cl-input', value: item.text });
 				text.replaceWith(input);
@@ -688,7 +700,7 @@ class HoraeView extends ItemView {
 			cls: 'dp-cl-input',
 			attr: { placeholder: s.checklist.length ? 'Add item' : 'Add something you do every day' },
 		});
-		input.addEventListener('keydown', async (e: KeyboardEvent) => {
+		input.addEventListener('keydown', (e: KeyboardEvent) => void (async () => {
 			if (e.key === 'Enter') {
 				e.preventDefault();
 				const v = input.value.trim();
@@ -700,7 +712,7 @@ class HoraeView extends ItemView {
 				input.value = '';
 				input.blur();
 			}
-		});
+		})());
 		if (focusAdd) input.focus();
 	}
 
@@ -767,7 +779,7 @@ class HoraeView extends ItemView {
 			const idx = freshLines.indexOf(marker);
 			if (idx === -1) {
 				this.editingInline = false;
-				this.render();
+				void this.render();
 				return;
 			}
 			if (!trimmed) {
@@ -777,7 +789,7 @@ class HoraeView extends ItemView {
 			}
 			await this.app.vault.modify(file, freshLines.join('\n'));
 			this.editingInline = false;
-			this.render();
+			void this.render();
 		};
 
 		input.addEventListener('keydown', (e: KeyboardEvent) => {
@@ -790,7 +802,7 @@ class HoraeView extends ItemView {
 				input.blur();
 			}
 		});
-		input.addEventListener('blur', () => commit(input.value));
+		input.addEventListener('blur', () => void commit(input.value));
 		input.focus();
 	}
 
@@ -831,10 +843,10 @@ class HoraeView extends ItemView {
 		if (date.isSame(now, 'day') && nowMin >= startMin && nowMin <= Math.min(endMin, DAY_MIN)) at = nowMin;
 		else if (date.isSame(now.clone().subtract(1, 'day'), 'day') && nowMin + DAY_MIN <= endMin) at = nowMin + DAY_MIN;
 		if (at === null) {
-			el.style.display = 'none';
+			el.hide();
 			return;
 		}
-		el.style.display = 'block';
+		el.show();
 		el.style.top = `${(at - startMin) * PIXELS_PER_MINUTE}px`;
 	}
 
@@ -865,7 +877,7 @@ class HoraeView extends ItemView {
 		checkbox.checked = task.checked;
 		checkbox.addEventListener('click', (evt) => {
 			evt.stopPropagation();
-			this.commitTaskEdit(file, task, task.start, task.end, checkbox.checked);
+			void this.commitTaskEdit(file, task, task.start, task.end, checkbox.checked);
 		});
 
 		const label = block.createDiv({ cls: 'dp-task-label' });
@@ -884,6 +896,8 @@ class HoraeView extends ItemView {
 			const duration = origEnd - origStart;
 			const startY = downEvt.clientY;
 			block.addClass('dp-task-lifted');
+			let pendingStart = origStart;
+			let pendingEnd = origEnd;
 
 			const onMove = (moveEvt: PointerEvent) => {
 				const deltaMin = snap((moveEvt.clientY - startY) / PIXELS_PER_MINUTE, snapMinutes);
@@ -893,15 +907,13 @@ class HoraeView extends ItemView {
 				block.style.top = `${(newStart - boundMin.min) * PIXELS_PER_MINUTE}px`;
 				const timeEl = label.querySelector('.dp-task-time');
 				if (timeEl) timeEl.textContent = `${noteTime(newStart)}–${noteTime(newEnd)}`;
-				(block as any)._pendingStart = newStart;
-				(block as any)._pendingEnd = newEnd;
+				pendingStart = newStart;
+				pendingEnd = newEnd;
 			};
 			const onUp = () => {
 				window.removeEventListener('pointermove', onMove);
 				window.removeEventListener('pointerup', onUp);
-				const newStart = (block as any)._pendingStart ?? origStart;
-				const newEnd = (block as any)._pendingEnd ?? origEnd;
-				if (newStart !== origStart) void this.saveTaskAt(ct, colDate, newStart, newEnd);
+				if (pendingStart !== origStart) void this.saveTaskAt(ct, colDate, pendingStart, pendingEnd);
 			};
 			window.addEventListener('pointermove', onMove);
 			window.addEventListener('pointerup', onUp);
@@ -913,6 +925,7 @@ class HoraeView extends ItemView {
 			downEvt.stopPropagation();
 			const origEnd = endMin;
 			const startY = downEvt.clientY;
+			let pendingEnd = origEnd;
 
 			const onMove = (moveEvt: PointerEvent) => {
 				const deltaMin = snap((moveEvt.clientY - startY) / PIXELS_PER_MINUTE, snapMinutes);
@@ -921,13 +934,12 @@ class HoraeView extends ItemView {
 				block.style.height = `${Math.max(MIN_BLOCK_HEIGHT, (newEnd - startMin) * PIXELS_PER_MINUTE)}px`;
 				const timeEl = label.querySelector('.dp-task-time');
 				if (timeEl) timeEl.textContent = `${noteTime(startMin)}–${noteTime(newEnd)}`;
-				(block as any)._pendingEnd = newEnd;
+				pendingEnd = newEnd;
 			};
 			const onUp = () => {
 				window.removeEventListener('pointermove', onMove);
 				window.removeEventListener('pointerup', onUp);
-				const newEnd = (block as any)._pendingEnd ?? origEnd;
-				if (newEnd !== origEnd) void this.saveTaskAt(ct, colDate, startMin, newEnd);
+				if (pendingEnd !== origEnd) void this.saveTaskAt(ct, colDate, startMin, pendingEnd);
 			};
 			window.addEventListener('pointermove', onMove);
 			window.addEventListener('pointerup', onUp);
@@ -952,7 +964,7 @@ class HoraeView extends ItemView {
 		const lines = data.split('\n');
 		if (lines[task.line] !== task.raw) {
 			new Notice('Horae: the note changed elsewhere, so it was refreshed instead of saved.');
-			this.render();
+			void this.render();
 			return;
 		}
 		let target: TFile;
@@ -960,7 +972,7 @@ class HoraeView extends ItemView {
 			target = await ensureNoteWithHeading(this.app, targetDate, plannerHeading, this.plugin.settings.newNoteFolder);
 		} catch (e) {
 			new Notice(`Could not create note: ${e}`);
-			this.render();
+			void this.render();
 			return;
 		}
 		const line = `- [${task.checked ? 'x' : ' '}] ${newStart} - ${newEnd} ${task.text}`;
@@ -977,7 +989,7 @@ class HoraeView extends ItemView {
 
 		if (lines[task.line] !== task.raw) {
 			new Notice('Horae: the note changed elsewhere, so it was refreshed instead of saved.');
-			this.render();
+			void this.render();
 			return;
 		}
 
@@ -1000,7 +1012,7 @@ export default class HoraePlugin extends Plugin implements HoraePluginInterface 
 		this.registerView(VIEW_TYPE, (leaf) => new HoraeView(leaf, this));
 
 		this.addRibbonIcon('calendar-clock', 'Open Horae', () => {
-			this.activateView();
+			void this.activateView();
 		});
 
 		this.addCommand({
@@ -1026,7 +1038,7 @@ export default class HoraePlugin extends Plugin implements HoraePluginInterface 
 	// Redraws open agendas after a setting that changes what they show.
 	refreshViews(): void {
 		for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE)) {
-			if (leaf.view instanceof HoraeView) leaf.view.render();
+			if (leaf.view instanceof HoraeView) void leaf.view.render();
 		}
 	}
 
@@ -1037,7 +1049,7 @@ export default class HoraePlugin extends Plugin implements HoraePluginInterface 
 			leaf = workspace.getRightLeaf(false)!;
 			await leaf.setViewState({ type: VIEW_TYPE, active: true });
 		}
-		workspace.revealLeaf(leaf);
+		await workspace.revealLeaf(leaf);
 		if (mode && leaf.view instanceof HoraeView) {
 			leaf.view.setMode(mode);
 		}
