@@ -192,13 +192,18 @@
 	to { opacity: 1; }
 }
 
+/* No motion when the system asks for less. The .dp-container prefix makes
+   these outrank every animated rule, so no !important is needed. */
 @media (prefers-reduced-motion: reduce) {
-	.dp-slide-forward > *,
-	.dp-slide-back > *,
-	.dp-mode-thumb,
-	.dp-task {
-		animation: none !important;
-		transition: none !important;
+	.dp-container .dp-slide-forward > *,
+	.dp-container .dp-slide-back > *,
+	.dp-container .dp-mode-thumb,
+	.dp-container .dp-task,
+	.dp-container .dp-task.dp-task-lifted,
+	.dp-container .dp-task:hover,
+	.dp-container .dp-task:active {
+		animation: none;
+		transition: none;
 	}
 }
 
@@ -316,7 +321,7 @@
 }
 
 .dp-task-checked .dp-task-text {
-	text-decoration: line-through;
+	text-decoration-line: line-through;
 	text-decoration-color: color-mix(in srgb, currentColor 60%, transparent);
 }
 
@@ -377,6 +382,7 @@
 	border-width: 0 1.5px 1.5px 0;
 	transform: rotate(45deg);
 	-webkit-mask-image: none;
+	mask-image: none;
 	background: none;
 }
 
@@ -811,7 +817,7 @@
 
 .dp-cl-done .dp-cl-text {
 	color: var(--text-faint);
-	text-decoration: line-through;
+	text-decoration-line: line-through;
 	text-decoration-color: color-mix(in srgb, var(--text-faint) 60%, transparent);
 }
 
