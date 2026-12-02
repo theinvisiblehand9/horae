@@ -395,13 +395,57 @@
 	box-shadow: 0 0 0 2px color-mix(in srgb, var(--dp-tint) 40%, transparent);
 }
 
+/* The top and bottom edges stretch the task. Each shows a small grip on
+   hover (and while dragging), and takes touches instead of scrolling. */
 .dp-resize-handle {
 	position: absolute;
 	left: 0;
 	right: 0;
 	bottom: 0;
-	height: 7px;
+	height: 10px;
 	cursor: ns-resize;
+	touch-action: none;
+	z-index: 1;
+}
+
+.dp-resize-handle-top {
+	top: 0;
+	bottom: auto;
+}
+
+.dp-resize-handle::after {
+	content: '';
+	position: absolute;
+	left: 50%;
+	bottom: 3px;
+	width: 22px;
+	height: 3px;
+	margin-left: -11px;
+	border-radius: 2px;
+	background: color-mix(in srgb, var(--dp-tint) 60%, var(--text-normal));
+	opacity: 0;
+	transition: opacity 140ms ease;
+}
+
+.dp-resize-handle-top::after {
+	top: 3px;
+	bottom: auto;
+}
+
+.dp-task:hover .dp-resize-handle::after,
+.dp-task-resizing .dp-resize-handle::after {
+	opacity: 0.55;
+}
+
+.dp-container .dp-resize-handle:hover::after {
+	opacity: 0.9;
+}
+
+/* On touch screens there's no hover, so the grips always show faintly. */
+@media (hover: none) {
+	.dp-resize-handle::after {
+		opacity: 0.4;
+	}
 }
 
 .dp-task-compact {

@@ -799,9 +799,10 @@ var HoraeView = class extends import_obsidian2.ItemView {
     if (!compact)
       label.createSpan({ cls: "dp-task-time", text: `${noteTime(startMin)}\u2013${noteTime(endMin)}` });
     label.createSpan({ cls: "dp-task-text", text: task.text });
-    const resizeHandle = block.createDiv({ cls: "dp-resize-handle" });
+    const topHandle = (endMin - startMin) * PIXELS_PER_MINUTE >= 40 ? block.createDiv({ cls: "dp-resize-handle dp-resize-handle-top", attr: { "aria-hidden": "true" } }) : null;
+    const resizeHandle = block.createDiv({ cls: "dp-resize-handle", attr: { "aria-hidden": "true" } });
     block.addEventListener("pointerdown", (downEvt) => {
-      if (downEvt.target === resizeHandle || downEvt.target === checkbox)
+      if (downEvt.target === resizeHandle || downEvt.target === topHandle || downEvt.target === checkbox)
         return;
       downEvt.preventDefault();
       downEvt.stopPropagation();
@@ -833,31 +834,45 @@ var HoraeView = class extends import_obsidian2.ItemView {
       window.addEventListener("pointermove", onMove);
       window.addEventListener("pointerup", onUp);
     });
-    resizeHandle.addEventListener("pointerdown", (downEvt) => {
-      downEvt.preventDefault();
-      downEvt.stopPropagation();
-      const origEnd = endMin;
-      const startY = downEvt.clientY;
-      let pendingEnd = origEnd;
-      const onMove = (moveEvt) => {
-        const deltaMin = snap((moveEvt.clientY - startY) / PIXELS_PER_MINUTE, snapMinutes);
-        let newEnd = origEnd + deltaMin;
-        newEnd = Math.max(startMin + snapMinutes, Math.min(boundMin.max, newEnd));
-        block.style.height = `${Math.max(MIN_BLOCK_HEIGHT, (newEnd - startMin) * PIXELS_PER_MINUTE)}px`;
-        const timeEl = label.querySelector(".dp-task-time");
-        if (timeEl)
-          timeEl.textContent = `${noteTime(startMin)}\u2013${noteTime(newEnd)}`;
-        pendingEnd = newEnd;
-      };
-      const onUp = () => {
-        window.removeEventListener("pointermove", onMove);
-        window.removeEventListener("pointerup", onUp);
-        if (pendingEnd !== origEnd)
-          void this.saveTaskAt(ct, colDate, startMin, pendingEnd);
-      };
-      window.addEventListener("pointermove", onMove);
-      window.addEventListener("pointerup", onUp);
-    });
+    for (const edge of ["top", "bottom"]) {
+      const handle = edge === "top" ? topHandle : resizeHandle;
+      if (!handle)
+        continue;
+      handle.addEventListener("pointerdown", (downEvt) => {
+        downEvt.preventDefault();
+        downEvt.stopPropagation();
+        handle.setPointerCapture(downEvt.pointerId);
+        const startY = downEvt.clientY;
+        let pendingStart = startMin;
+        let pendingEnd = endMin;
+        block.addClass("dp-task-resizing");
+        const onMove = (moveEvt) => {
+          const deltaMin = snap((moveEvt.clientY - startY) / PIXELS_PER_MINUTE, snapMinutes);
+          if (edge === "top") {
+            pendingStart = Math.max(boundMin.min, Math.min(endMin - snapMinutes, startMin + deltaMin));
+          } else {
+            pendingEnd = Math.max(startMin + snapMinutes, Math.min(boundMin.max, endMin + deltaMin));
+          }
+          block.style.top = `${(pendingStart - boundMin.min) * PIXELS_PER_MINUTE}px`;
+          block.style.height = `${Math.max(MIN_BLOCK_HEIGHT, (pendingEnd - pendingStart) * PIXELS_PER_MINUTE)}px`;
+          const timeEl = label.querySelector(".dp-task-time");
+          if (timeEl)
+            timeEl.textContent = `${noteTime(pendingStart)}\u2013${noteTime(pendingEnd)}`;
+        };
+        const onUp = () => {
+          handle.removeEventListener("pointermove", onMove);
+          handle.removeEventListener("pointerup", onUp);
+          handle.removeEventListener("pointercancel", onUp);
+          block.removeClass("dp-task-resizing");
+          if (pendingStart !== startMin || pendingEnd !== endMin) {
+            void this.saveTaskAt(ct, colDate, pendingStart, pendingEnd);
+          }
+        };
+        handle.addEventListener("pointermove", onMove);
+        handle.addEventListener("pointerup", onUp);
+        handle.addEventListener("pointercancel", onUp);
+      });
+    }
   }
   // Saves a moved or resized block. Times are minutes on the column's
   // timeline; a task that now starts after midnight moves to the next day's

@@ -930,11 +930,16 @@ class HoraeView extends ItemView {
 		if (!compact) label.createSpan({ cls: 'dp-task-time', text: `${noteTime(startMin)}–${noteTime(endMin)}` });
 		label.createSpan({ cls: 'dp-task-text', text: task.text });
 
-		const resizeHandle = block.createDiv({ cls: 'dp-resize-handle' });
+		// A task under 20 minutes is too short for two grips and still leave
+		// room to grab it, so it only gets the bottom one.
+		const topHandle = (endMin - startMin) * PIXELS_PER_MINUTE >= 40
+			? block.createDiv({ cls: 'dp-resize-handle dp-resize-handle-top', attr: { 'aria-hidden': 'true' } })
+			: null;
+		const resizeHandle = block.createDiv({ cls: 'dp-resize-handle', attr: { 'aria-hidden': 'true' } });
 
 		// Drag the block body to move both start and end together.
 		block.addEventListener('pointerdown', (downEvt: PointerEvent) => {
-			if (downEvt.target === resizeHandle || downEvt.target === checkbox) return;
+			if (downEvt.target === resizeHandle || downEvt.target === topHandle || downEvt.target === checkbox) return;
 			downEvt.preventDefault();
 			downEvt.stopPropagation();
 			const origStart = startMin;
@@ -965,31 +970,46 @@ class HoraeView extends ItemView {
 			window.addEventListener('pointerup', onUp);
 		});
 
-		// Drag the bottom handle to resize (change end time only).
-		resizeHandle.addEventListener('pointerdown', (downEvt: PointerEvent) => {
-			downEvt.preventDefault();
-			downEvt.stopPropagation();
-			const origEnd = endMin;
-			const startY = downEvt.clientY;
-			let pendingEnd = origEnd;
+		// Drag the top or bottom edge to stretch the task: the top changes the
+		// start, the bottom the end. Each stays at least one snap long.
+		for (const edge of ['top', 'bottom'] as const) {
+			const handle = edge === 'top' ? topHandle : resizeHandle;
+			if (!handle) continue;
+			handle.addEventListener('pointerdown', (downEvt: PointerEvent) => {
+				downEvt.preventDefault();
+				downEvt.stopPropagation();
+				handle.setPointerCapture(downEvt.pointerId);
+				const startY = downEvt.clientY;
+				let pendingStart = startMin;
+				let pendingEnd = endMin;
+				block.addClass('dp-task-resizing');
 
-			const onMove = (moveEvt: PointerEvent) => {
-				const deltaMin = snap((moveEvt.clientY - startY) / PIXELS_PER_MINUTE, snapMinutes);
-				let newEnd = origEnd + deltaMin;
-				newEnd = Math.max(startMin + snapMinutes, Math.min(boundMin.max, newEnd));
-				block.style.height = `${Math.max(MIN_BLOCK_HEIGHT, (newEnd - startMin) * PIXELS_PER_MINUTE)}px`;
-				const timeEl = label.querySelector('.dp-task-time');
-				if (timeEl) timeEl.textContent = `${noteTime(startMin)}–${noteTime(newEnd)}`;
-				pendingEnd = newEnd;
-			};
-			const onUp = () => {
-				window.removeEventListener('pointermove', onMove);
-				window.removeEventListener('pointerup', onUp);
-				if (pendingEnd !== origEnd) void this.saveTaskAt(ct, colDate, startMin, pendingEnd);
-			};
-			window.addEventListener('pointermove', onMove);
-			window.addEventListener('pointerup', onUp);
-		});
+				const onMove = (moveEvt: PointerEvent) => {
+					const deltaMin = snap((moveEvt.clientY - startY) / PIXELS_PER_MINUTE, snapMinutes);
+					if (edge === 'top') {
+						pendingStart = Math.max(boundMin.min, Math.min(endMin - snapMinutes, startMin + deltaMin));
+					} else {
+						pendingEnd = Math.max(startMin + snapMinutes, Math.min(boundMin.max, endMin + deltaMin));
+					}
+					block.style.top = `${(pendingStart - boundMin.min) * PIXELS_PER_MINUTE}px`;
+					block.style.height = `${Math.max(MIN_BLOCK_HEIGHT, (pendingEnd - pendingStart) * PIXELS_PER_MINUTE)}px`;
+					const timeEl = label.querySelector('.dp-task-time');
+					if (timeEl) timeEl.textContent = `${noteTime(pendingStart)}–${noteTime(pendingEnd)}`;
+				};
+				const onUp = () => {
+					handle.removeEventListener('pointermove', onMove);
+					handle.removeEventListener('pointerup', onUp);
+					handle.removeEventListener('pointercancel', onUp);
+					block.removeClass('dp-task-resizing');
+					if (pendingStart !== startMin || pendingEnd !== endMin) {
+						void this.saveTaskAt(ct, colDate, pendingStart, pendingEnd);
+					}
+				};
+				handle.addEventListener('pointermove', onMove);
+				handle.addEventListener('pointerup', onUp);
+				handle.addEventListener('pointercancel', onUp);
+			});
+		}
 	}
 
 	// Saves a moved or resized block. Times are minutes on the column's
