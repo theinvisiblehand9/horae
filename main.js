@@ -798,9 +798,11 @@ var HoraeView = class extends import_obsidian2.ItemView {
       void this.commitTaskEdit(file, task, task.start, task.end, checkbox.checked);
     });
     const label = block.createDiv({ cls: "dp-task-label" });
-    if (!compact)
-      label.createSpan({ cls: "dp-task-time", text: `${noteTime(startMin)}\u2013${noteTime(endMin)}` });
+    if ((endMin - startMin) * PIXELS_PER_MINUTE < 40)
+      block.addClass("dp-task-short");
+    label.createSpan({ cls: "dp-task-time", text: `${noteTime(startMin)}\u2013${noteTime(endMin)}` });
     label.createSpan({ cls: "dp-task-text", text: task.text });
+    const rename = () => this.beginRenameTask(block, label, file, task);
     const topHandle = (endMin - startMin) * PIXELS_PER_MINUTE >= 40 ? block.createDiv({ cls: "dp-resize-handle dp-resize-handle-top", attr: { "aria-hidden": "true" } }) : null;
     const resizeHandle = block.createDiv({ cls: "dp-resize-handle", attr: { "aria-hidden": "true" } });
     let longPressShownAt = 0;
@@ -809,9 +811,18 @@ var HoraeView = class extends import_obsidian2.ItemView {
       evt.stopPropagation();
       if (Date.now() - longPressShownAt < 1e3)
         return;
-      this.taskMenu(file, task).showAtMouseEvent(evt);
+      this.taskMenu(file, task, rename).showAtMouseEvent(evt);
+    });
+    block.addEventListener("dblclick", (evt) => {
+      if (evt.target === checkbox || block.hasClass("dp-task-editing"))
+        return;
+      evt.preventDefault();
+      evt.stopPropagation();
+      rename();
     });
     block.addEventListener("pointerdown", (downEvt) => {
+      if (block.hasClass("dp-task-editing"))
+        return;
       if (downEvt.target === resizeHandle || downEvt.target === topHandle || downEvt.target === checkbox)
         return;
       if (downEvt.button !== 0)
@@ -838,7 +849,7 @@ var HoraeView = class extends import_obsidian2.ItemView {
           block.style.top = `${(origStart - boundMin.min) * PIXELS_PER_MINUTE}px`;
           longPressShownAt = Date.now();
           (_a = navigator.vibrate) == null ? void 0 : _a.call(navigator, 10);
-          this.taskMenu(file, task).showAtPosition({ x: startX, y: startY });
+          this.taskMenu(file, task, rename).showAtPosition({ x: startX, y: startY });
         }, LONG_PRESS_MS);
       }
       const cancelPress = () => {
@@ -916,12 +927,61 @@ var HoraeView = class extends import_obsidian2.ItemView {
     }
   }
   // The menu a task opens on right-click or long press.
-  taskMenu(file, task) {
+  taskMenu(file, task, rename) {
     const menu = new import_obsidian2.Menu();
+    menu.addItem((item) => item.setTitle("Rename task").setIcon("pencil").onClick(rename));
     menu.addItem(
       (item) => item.setTitle("Delete task").setIcon("trash-2").setWarning(true).onClick(() => void this.deleteTask(file, task))
     );
     return menu;
+  }
+  // Swaps the task's name for a text field. Enter or clicking away saves,
+  // Escape cancels, and an empty name keeps the old one.
+  beginRenameTask(block, label, file, task) {
+    const textEl = label.querySelector(".dp-task-text");
+    if (!textEl || block.hasClass("dp-task-editing"))
+      return;
+    this.editingInline = true;
+    block.addClass("dp-task-editing");
+    const input = createEl("input", { type: "text", cls: "dp-task-input", value: task.text });
+    textEl.replaceWith(input);
+    let settled = false;
+    const finish = async (save) => {
+      if (settled)
+        return;
+      settled = true;
+      const name = input.value.trim();
+      if (save && name && name !== task.text) {
+        const lines = (await this.app.vault.read(file)).split("\n");
+        if (lines[task.line] === task.raw) {
+          lines[task.line] = `${task.indent}- [${task.checked ? "x" : " "}] ${task.start} - ${task.end} ${name}`;
+          await this.app.vault.modify(file, lines.join("\n"));
+        } else {
+          new import_obsidian2.Notice("Horae: the note changed elsewhere, so it was refreshed instead of renamed.");
+        }
+      }
+      this.editingInline = false;
+      void this.render();
+    };
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        void finish(true);
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        void finish(false);
+      }
+    });
+    const openedAt = Date.now();
+    input.addEventListener("blur", () => {
+      if (Date.now() - openedAt < 300) {
+        window.setTimeout(() => input.focus(), 0);
+        return;
+      }
+      void finish(true);
+    });
+    input.focus();
+    input.select();
   }
   // Removes the task's line from its note. The lines around it are left alone.
   async deleteTask(file, task) {

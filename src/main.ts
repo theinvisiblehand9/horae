@@ -930,8 +930,11 @@ class HoraeView extends ItemView {
 		});
 
 		const label = block.createDiv({ cls: 'dp-task-label' });
-		if (!compact) label.createSpan({ cls: 'dp-task-time', text: `${noteTime(startMin)}–${noteTime(endMin)}` });
+		// The time sits above the name, or beside it when the task is too short for two lines.
+		if ((endMin - startMin) * PIXELS_PER_MINUTE < 40) block.addClass('dp-task-short');
+		label.createSpan({ cls: 'dp-task-time', text: `${noteTime(startMin)}–${noteTime(endMin)}` });
 		label.createSpan({ cls: 'dp-task-text', text: task.text });
+		const rename = () => this.beginRenameTask(block, label, file, task);
 
 		// A task under 20 minutes is too short for two grips and still leave
 		// room to grab it, so it only gets the bottom one.
@@ -948,11 +951,20 @@ class HoraeView extends ItemView {
 			evt.stopPropagation();
 			// A long press already opened the menu; don't open a second one.
 			if (Date.now() - longPressShownAt < 1000) return;
-			this.taskMenu(file, task).showAtMouseEvent(evt);
+			this.taskMenu(file, task, rename).showAtMouseEvent(evt);
+		});
+
+		// Double-click the task to rename it in place.
+		block.addEventListener('dblclick', (evt: MouseEvent) => {
+			if (evt.target === checkbox || block.hasClass('dp-task-editing')) return;
+			evt.preventDefault();
+			evt.stopPropagation();
+			rename();
 		});
 
 		// Drag the block body to move both start and end together.
 		block.addEventListener('pointerdown', (downEvt: PointerEvent) => {
+			if (block.hasClass('dp-task-editing')) return; // typing in the name field, not dragging
 			if (downEvt.target === resizeHandle || downEvt.target === topHandle || downEvt.target === checkbox) return;
 			if (downEvt.button !== 0) return; // right-click is the menu, not a drag
 			downEvt.preventDefault();
@@ -979,7 +991,7 @@ class HoraeView extends ItemView {
 					block.style.top = `${(origStart - boundMin.min) * PIXELS_PER_MINUTE}px`;
 					longPressShownAt = Date.now();
 					navigator.vibrate?.(10);
-					this.taskMenu(file, task).showAtPosition({ x: startX, y: startY });
+					this.taskMenu(file, task, rename).showAtPosition({ x: startX, y: startY });
 				}, LONG_PRESS_MS);
 			}
 			const cancelPress = () => {
@@ -1057,8 +1069,9 @@ class HoraeView extends ItemView {
 	}
 
 	// The menu a task opens on right-click or long press.
-	taskMenu(file: TFile, task: PlannerTask): Menu {
+	taskMenu(file: TFile, task: PlannerTask, rename: () => void): Menu {
 		const menu = new Menu();
+		menu.addItem((item) => item.setTitle('Rename task').setIcon('pencil').onClick(rename));
 		menu.addItem((item) =>
 			item
 				.setTitle('Delete task')
@@ -1067,6 +1080,55 @@ class HoraeView extends ItemView {
 				.onClick(() => void this.deleteTask(file, task))
 		);
 		return menu;
+	}
+
+	// Swaps the task's name for a text field. Enter or clicking away saves,
+	// Escape cancels, and an empty name keeps the old one.
+	beginRenameTask(block: HTMLElement, label: HTMLElement, file: TFile, task: PlannerTask): void {
+		const textEl = label.querySelector('.dp-task-text');
+		if (!textEl || block.hasClass('dp-task-editing')) return;
+		this.editingInline = true;
+		block.addClass('dp-task-editing');
+		const input = createEl('input', { type: 'text', cls: 'dp-task-input', value: task.text });
+		textEl.replaceWith(input);
+
+		let settled = false;
+		const finish = async (save: boolean) => {
+			if (settled) return;
+			settled = true;
+			const name = input.value.trim();
+			if (save && name && name !== task.text) {
+				const lines = (await this.app.vault.read(file)).split('\n');
+				if (lines[task.line] === task.raw) {
+					lines[task.line] = `${task.indent}- [${task.checked ? 'x' : ' '}] ${task.start} - ${task.end} ${name}`;
+					await this.app.vault.modify(file, lines.join('\n'));
+				} else {
+					new Notice('Horae: the note changed elsewhere, so it was refreshed instead of renamed.');
+				}
+			}
+			this.editingInline = false;
+			void this.render();
+		};
+		input.addEventListener('keydown', (e: KeyboardEvent) => {
+			if (e.key === 'Enter') {
+				e.preventDefault();
+				void finish(true);
+			} else if (e.key === 'Escape') {
+				e.preventDefault();
+				void finish(false);
+			}
+		});
+		// Closing the menu can take focus back for a moment; don't treat that as done.
+		const openedAt = Date.now();
+		input.addEventListener('blur', () => {
+			if (Date.now() - openedAt < 300) {
+				window.setTimeout(() => input.focus(), 0);
+				return;
+			}
+			void finish(true);
+		});
+		input.focus();
+		input.select();
 	}
 
 	// Removes the task's line from its note. The lines around it are left alone.
