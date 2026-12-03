@@ -286,6 +286,10 @@
 	color: color-mix(in srgb, var(--dp-tint) 70%, var(--text-normal));
 	cursor: grab;
 	z-index: 2;
+	/* No text selection or iOS callout on a long press: that opens the task menu. */
+	-webkit-user-select: none;
+	user-select: none;
+	-webkit-touch-callout: none;
 	transition: box-shadow 160ms ease, transform 160ms var(--dp-ease), background-color 160ms ease, opacity 160ms ease;
 }
 

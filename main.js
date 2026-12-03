@@ -81,6 +81,8 @@ function renderDefinitions(containerEl, items) {
 var moment = import_obsidian2.moment;
 var VIEW_TYPE = "horae-view";
 var PIXELS_PER_MINUTE = 2;
+var LONG_PRESS_MS = 500;
+var LONG_PRESS_SLOP = 8;
 var MIN_BLOCK_HEIGHT = 16;
 var REFRESH_DEBOUNCE_MS = 400;
 var DEFAULT_SETTINGS = {
@@ -801,19 +803,55 @@ var HoraeView = class extends import_obsidian2.ItemView {
     label.createSpan({ cls: "dp-task-text", text: task.text });
     const topHandle = (endMin - startMin) * PIXELS_PER_MINUTE >= 40 ? block.createDiv({ cls: "dp-resize-handle dp-resize-handle-top", attr: { "aria-hidden": "true" } }) : null;
     const resizeHandle = block.createDiv({ cls: "dp-resize-handle", attr: { "aria-hidden": "true" } });
+    let longPressShownAt = 0;
+    block.addEventListener("contextmenu", (evt) => {
+      evt.preventDefault();
+      evt.stopPropagation();
+      if (Date.now() - longPressShownAt < 1e3)
+        return;
+      this.taskMenu(file, task).showAtMouseEvent(evt);
+    });
     block.addEventListener("pointerdown", (downEvt) => {
       if (downEvt.target === resizeHandle || downEvt.target === topHandle || downEvt.target === checkbox)
+        return;
+      if (downEvt.button !== 0)
         return;
       downEvt.preventDefault();
       downEvt.stopPropagation();
       const origStart = startMin;
       const origEnd = endMin;
       const duration = origEnd - origStart;
+      const startX = downEvt.clientX;
       const startY = downEvt.clientY;
       block.addClass("dp-task-lifted");
       let pendingStart = origStart;
       let pendingEnd = origEnd;
+      let pressTimer = null;
+      if (downEvt.pointerType !== "mouse") {
+        pressTimer = window.setTimeout(() => {
+          var _a;
+          pressTimer = null;
+          window.removeEventListener("pointermove", onMove);
+          window.removeEventListener("pointerup", onUp);
+          window.removeEventListener("pointercancel", onUp);
+          block.removeClass("dp-task-lifted");
+          block.style.top = `${(origStart - boundMin.min) * PIXELS_PER_MINUTE}px`;
+          longPressShownAt = Date.now();
+          (_a = navigator.vibrate) == null ? void 0 : _a.call(navigator, 10);
+          this.taskMenu(file, task).showAtPosition({ x: startX, y: startY });
+        }, LONG_PRESS_MS);
+      }
+      const cancelPress = () => {
+        if (pressTimer !== null)
+          window.clearTimeout(pressTimer);
+        pressTimer = null;
+      };
       const onMove = (moveEvt) => {
+        if (pressTimer !== null) {
+          if (Math.hypot(moveEvt.clientX - startX, moveEvt.clientY - startY) < LONG_PRESS_SLOP)
+            return;
+          cancelPress();
+        }
         const deltaMin = snap((moveEvt.clientY - startY) / PIXELS_PER_MINUTE, snapMinutes);
         let newStart = origStart + deltaMin;
         newStart = Math.max(boundMin.min, Math.min(boundMin.max - duration, newStart));
@@ -826,13 +864,16 @@ var HoraeView = class extends import_obsidian2.ItemView {
         pendingEnd = newEnd;
       };
       const onUp = () => {
+        cancelPress();
         window.removeEventListener("pointermove", onMove);
         window.removeEventListener("pointerup", onUp);
+        window.removeEventListener("pointercancel", onUp);
         if (pendingStart !== origStart)
           void this.saveTaskAt(ct, colDate, pendingStart, pendingEnd);
       };
       window.addEventListener("pointermove", onMove);
       window.addEventListener("pointerup", onUp);
+      window.addEventListener("pointercancel", onUp);
     });
     for (const edge of ["top", "bottom"]) {
       const handle = edge === "top" ? topHandle : resizeHandle;
@@ -873,6 +914,26 @@ var HoraeView = class extends import_obsidian2.ItemView {
         handle.addEventListener("pointercancel", onUp);
       });
     }
+  }
+  // The menu a task opens on right-click or long press.
+  taskMenu(file, task) {
+    const menu = new import_obsidian2.Menu();
+    menu.addItem(
+      (item) => item.setTitle("Delete task").setIcon("trash-2").setWarning(true).onClick(() => void this.deleteTask(file, task))
+    );
+    return menu;
+  }
+  // Removes the task's line from its note. The lines around it are left alone.
+  async deleteTask(file, task) {
+    const lines = (await this.app.vault.read(file)).split("\n");
+    if (lines[task.line] !== task.raw) {
+      new import_obsidian2.Notice("Horae: the note changed elsewhere, so it was refreshed instead of deleted.");
+      void this.render();
+      return;
+    }
+    lines.splice(task.line, 1);
+    await this.app.vault.modify(file, lines.join("\n"));
+    new import_obsidian2.Notice(`Deleted \u201C${task.text}\u201D`);
   }
   // Saves a moved or resized block. Times are minutes on the column's
   // timeline; a task that now starts after midnight moves to the next day's

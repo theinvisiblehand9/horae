@@ -1,6 +1,7 @@
 import {
 	App,
 	ItemView,
+	Menu,
 	Notice,
 	Plugin,
 	PluginSettingTab,
@@ -38,6 +39,8 @@ type ViewMode = 'week' | 'month';
 
 const VIEW_TYPE = 'horae-view';
 const PIXELS_PER_MINUTE = 2; // 120px per hour
+const LONG_PRESS_MS = 500; // hold this long on a task to open its menu
+const LONG_PRESS_SLOP = 8; // px a finger may wander and still count as holding
 const MIN_BLOCK_HEIGHT = 16;
 const REFRESH_DEBOUNCE_MS = 400;
 
@@ -937,20 +940,58 @@ class HoraeView extends ItemView {
 			: null;
 		const resizeHandle = block.createDiv({ cls: 'dp-resize-handle', attr: { 'aria-hidden': 'true' } });
 
+		// Right-click (or a long press, where the system turns it into one)
+		// opens the task menu.
+		let longPressShownAt = 0;
+		block.addEventListener('contextmenu', (evt: MouseEvent) => {
+			evt.preventDefault();
+			evt.stopPropagation();
+			// A long press already opened the menu; don't open a second one.
+			if (Date.now() - longPressShownAt < 1000) return;
+			this.taskMenu(file, task).showAtMouseEvent(evt);
+		});
+
 		// Drag the block body to move both start and end together.
 		block.addEventListener('pointerdown', (downEvt: PointerEvent) => {
 			if (downEvt.target === resizeHandle || downEvt.target === topHandle || downEvt.target === checkbox) return;
+			if (downEvt.button !== 0) return; // right-click is the menu, not a drag
 			downEvt.preventDefault();
 			downEvt.stopPropagation();
 			const origStart = startMin;
 			const origEnd = endMin;
 			const duration = origEnd - origStart;
+			const startX = downEvt.clientX;
 			const startY = downEvt.clientY;
 			block.addClass('dp-task-lifted');
 			let pendingStart = origStart;
 			let pendingEnd = origEnd;
 
+			// On a touch screen, holding a finger still on the task opens the
+			// menu instead of starting a drag.
+			let pressTimer: number | null = null;
+			if (downEvt.pointerType !== 'mouse') {
+				pressTimer = window.setTimeout(() => {
+					pressTimer = null;
+					window.removeEventListener('pointermove', onMove);
+					window.removeEventListener('pointerup', onUp);
+					window.removeEventListener('pointercancel', onUp);
+					block.removeClass('dp-task-lifted');
+					block.style.top = `${(origStart - boundMin.min) * PIXELS_PER_MINUTE}px`;
+					longPressShownAt = Date.now();
+					navigator.vibrate?.(10);
+					this.taskMenu(file, task).showAtPosition({ x: startX, y: startY });
+				}, LONG_PRESS_MS);
+			}
+			const cancelPress = () => {
+				if (pressTimer !== null) window.clearTimeout(pressTimer);
+				pressTimer = null;
+			};
+
 			const onMove = (moveEvt: PointerEvent) => {
+				if (pressTimer !== null) {
+					if (Math.hypot(moveEvt.clientX - startX, moveEvt.clientY - startY) < LONG_PRESS_SLOP) return;
+					cancelPress();
+				}
 				const deltaMin = snap((moveEvt.clientY - startY) / PIXELS_PER_MINUTE, snapMinutes);
 				let newStart = origStart + deltaMin;
 				newStart = Math.max(boundMin.min, Math.min(boundMin.max - duration, newStart));
@@ -962,12 +1003,15 @@ class HoraeView extends ItemView {
 				pendingEnd = newEnd;
 			};
 			const onUp = () => {
+				cancelPress();
 				window.removeEventListener('pointermove', onMove);
 				window.removeEventListener('pointerup', onUp);
+				window.removeEventListener('pointercancel', onUp);
 				if (pendingStart !== origStart) void this.saveTaskAt(ct, colDate, pendingStart, pendingEnd);
 			};
 			window.addEventListener('pointermove', onMove);
 			window.addEventListener('pointerup', onUp);
+			window.addEventListener('pointercancel', onUp);
 		});
 
 		// Drag the top or bottom edge to stretch the task: the top changes the
@@ -1010,6 +1054,32 @@ class HoraeView extends ItemView {
 				handle.addEventListener('pointercancel', onUp);
 			});
 		}
+	}
+
+	// The menu a task opens on right-click or long press.
+	taskMenu(file: TFile, task: PlannerTask): Menu {
+		const menu = new Menu();
+		menu.addItem((item) =>
+			item
+				.setTitle('Delete task')
+				.setIcon('trash-2')
+				.setWarning(true)
+				.onClick(() => void this.deleteTask(file, task))
+		);
+		return menu;
+	}
+
+	// Removes the task's line from its note. The lines around it are left alone.
+	async deleteTask(file: TFile, task: PlannerTask): Promise<void> {
+		const lines = (await this.app.vault.read(file)).split('\n');
+		if (lines[task.line] !== task.raw) {
+			new Notice('Horae: the note changed elsewhere, so it was refreshed instead of deleted.');
+			void this.render();
+			return;
+		}
+		lines.splice(task.line, 1);
+		await this.app.vault.modify(file, lines.join('\n'));
+		new Notice(`Deleted “${task.text}”`);
 	}
 
 	// Saves a moved or resized block. Times are minutes on the column's
