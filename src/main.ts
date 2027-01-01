@@ -15,6 +15,8 @@ import {
 } from 'obsidian';
 import type { SettingDefinitionItem } from 'obsidian';
 import { renderDefinitions } from './settings-compat';
+import { cleanRepeats, occursOn } from './repeats';
+import type { Every, Repeat } from './repeats';
 
 // Obsidian bundles moment.js. Its types live in a package Horae doesn't list
 // (the directory's checker bans listing moment), so the few methods used here
@@ -62,6 +64,7 @@ interface HoraeSettings {
 	// still shows what was done on it.
 	checklist: ChecklistItem[];
 	checklistLog: Record<string, string[]>;
+	repeats: Repeat[];
 }
 
 interface ColorRule {
@@ -84,6 +87,7 @@ const DEFAULT_SETTINGS: HoraeSettings = {
 	colorRules: [],
 	checklist: [],
 	checklistLog: {},
+	repeats: [],
 };
 
 interface PlannerTask {
@@ -94,6 +98,8 @@ interface PlannerTask {
 	end: string;
 	text: string;
 	raw: string;
+	// Set when the task comes from a repeat and isn't in the day's note yet.
+	repeat?: { rule: Repeat; date: string };
 }
 
 function timeToMinutes(t: string): number {
@@ -146,7 +152,7 @@ function colorFor(text: string, rules: ColorRule[]): string | null {
 // shifted (0, or a day's minutes for a task after midnight that lives in the
 // next day's note). start/end are minutes on that column's timeline.
 interface ColumnTask {
-	file: TFile;
+	file: TFile | null; // null only for a repeat on a day without a note
 	task: PlannerTask;
 	offset: number;
 	start: number;
@@ -161,7 +167,7 @@ function columnTasks(
 	snapMinutes: number
 ): ColumnTask[] {
 	const overflow = Math.max(0, endHour * 60 - DAY_MIN);
-	const place = (file: TFile, task: PlannerTask, offset: number): ColumnTask => {
+	const place = (file: TFile | null, task: PlannerTask, offset: number): ColumnTask => {
 		const start = timeToMinutes(task.start) + offset;
 		let end = timeToMinutes(task.end) + offset;
 		if (end < start) end += DAY_MIN; // 23:00 - 01:00 runs past midnight
@@ -169,14 +175,12 @@ function columnTasks(
 		return { file, task, offset, start, end };
 	};
 	const out: ColumnTask[] = [];
-	if (day.file) {
-		for (const t of day.tasks) {
-			// Early-morning tasks belong to the evening before when the day runs past midnight.
-			if (overflow && timeToMinutes(t.start) < overflow) continue;
-			out.push(place(day.file, t, 0));
-		}
+	for (const t of day.tasks) {
+		// Early-morning tasks belong to the evening before when the day runs past midnight.
+		if (overflow && timeToMinutes(t.start) < overflow) continue;
+		out.push(place(day.file, t, 0));
 	}
-	if (overflow && next.file) {
+	if (overflow) {
 		for (const t of next.tasks) if (timeToMinutes(t.start) < overflow) out.push(place(next.file, t, DAY_MIN));
 	}
 	return out;
@@ -284,16 +288,27 @@ async function createNoteFileForDate(app: App, date: Moment, plannerHeading: str
 	return app.vault.create(path, `# ${plannerHeading}\n\n`);
 }
 
-// Reads and parses a day's tasks in one shot; returns an empty result if there's no note yet.
+// Reads and parses a day's tasks in one shot, then adds the repeats that fall
+// on that day and aren't in its note yet.
 async function loadDay(
 	app: App,
 	date: Moment,
-	heading: string
+	heading: string,
+	repeats: Repeat[]
 ): Promise<{ file: TFile | null; tasks: PlannerTask[] }> {
 	const file = findNoteFileForDate(app, date);
-	if (!file) return { file: null, tasks: [] };
-	const content = await app.vault.read(file);
-	const { tasks } = parsePlannerTasks(content, heading);
+	const tasks = file ? parsePlannerTasks(await app.vault.read(file), heading).tasks : [];
+	const key = date.format('YYYY-MM-DD');
+	const due = repeats.filter((rule) =>
+		occursOn(rule, key) &&
+		// Already written in the note by hand: show that one only.
+		!tasks.some((t) => t.text.trim() === rule.text && timeToMinutes(t.start) === timeToMinutes(rule.start)));
+	for (const rule of due) {
+		tasks.push({
+			line: -1, indent: '', checked: false, start: rule.start, end: rule.end, text: rule.text, raw: '',
+			repeat: { rule, date: key },
+		});
+	}
 	return { file, tasks };
 }
 
@@ -531,7 +546,7 @@ class HoraeView extends ItemView {
 
 		// Eight notes: the week, plus the Monday after for Sunday's after-midnight hours.
 		const notes = await Promise.all(
-			Array.from({ length: 8 }, (_, i) => loadDay(this.app, weekStart.clone().add(i, 'days'), plannerHeading))
+			Array.from({ length: 8 }, (_, i) => loadDay(this.app, weekStart.clone().add(i, 'days'), plannerHeading, this.plugin.settings.repeats))
 		);
 		if (token !== this.renderToken) return false; // a newer render started while these files were loading; discard this stale pass
 		const loaded = days.map((_, i) => ({ tasks: columnTasks(notes[i], notes[i + 1], startHour, endHour, snapMinutes) }));
@@ -594,7 +609,7 @@ class HoraeView extends ItemView {
 		const weeks = Math.ceil(daysNeeded / 7);
 		const days = Array.from({ length: weeks * 7 }, (_, i) => gridStart.clone().add(i, 'days'));
 
-		const loaded = await Promise.all(days.map((d) => loadDay(this.app, d, plannerHeading)));
+		const loaded = await Promise.all(days.map((d) => loadDay(this.app, d, plannerHeading, this.plugin.settings.repeats)));
 		if (token !== this.renderToken) return false; // a newer render started while these files were loading; discard this stale pass
 
 		const weekdayRow = body.createDiv({ cls: 'dp-month-weekdays' });
@@ -911,7 +926,7 @@ class HoraeView extends ItemView {
 		compact = false
 	): void {
 		const { snapMinutes } = this.plugin.settings;
-		const { file, task } = ct;
+		const { task } = ct;
 		const startMin = ct.start;
 		const endMin = ct.end;
 
@@ -926,15 +941,17 @@ class HoraeView extends ItemView {
 		checkbox.checked = task.checked;
 		checkbox.addEventListener('click', (evt) => {
 			evt.stopPropagation();
-			void this.commitTaskEdit(file, task, task.start, task.end, checkbox.checked);
+			if (ct.file && !task.repeat) void this.commitTaskEdit(ct.file, task, task.start, task.end, checkbox.checked);
+			else void this.writeRepeat(task, { checked: checkbox.checked });
 		});
 
 		const label = block.createDiv({ cls: 'dp-task-label' });
 		// The time sits above the name, or beside it when the task is too short for two lines.
 		if ((endMin - startMin) * PIXELS_PER_MINUTE < 40) block.addClass('dp-task-short');
 		label.createSpan({ cls: 'dp-task-time', text: `${noteTime(startMin)}–${noteTime(endMin)}` });
+		if (task.repeat) setIcon(block.createSpan({ cls: 'dp-task-repeat', attr: { 'aria-label': 'Repeats' } }), 'repeat');
 		label.createSpan({ cls: 'dp-task-text', text: task.text });
-		const rename = () => this.beginRenameTask(block, label, file, task);
+		const rename = () => this.beginRenameTask(block, label, ct);
 
 		// A task under 20 minutes is too short for two grips and still leave
 		// room to grab it, so it only gets the bottom one.
@@ -951,7 +968,7 @@ class HoraeView extends ItemView {
 			evt.stopPropagation();
 			// A long press already opened the menu; don't open a second one.
 			if (Date.now() - longPressShownAt < 1000) return;
-			this.taskMenu(file, task, rename).showAtMouseEvent(evt);
+			this.taskMenu(ct, colDate, rename).showAtMouseEvent(evt);
 		});
 
 		// Double-click the task to rename it in place.
@@ -991,7 +1008,7 @@ class HoraeView extends ItemView {
 					block.style.top = `${(origStart - boundMin.min) * PIXELS_PER_MINUTE}px`;
 					longPressShownAt = Date.now();
 					navigator.vibrate?.(10);
-					this.taskMenu(file, task, rename).showAtPosition({ x: startX, y: startY });
+					this.taskMenu(ct, colDate, rename).showAtPosition({ x: startX, y: startY });
 				}, LONG_PRESS_MS);
 			}
 			const cancelPress = () => {
@@ -1069,22 +1086,111 @@ class HoraeView extends ItemView {
 	}
 
 	// The menu a task opens on right-click or long press.
-	taskMenu(file: TFile, task: PlannerTask, rename: () => void): Menu {
+	taskMenu(ct: ColumnTask, colDate: Moment, rename: () => void): Menu {
+		const { file, task } = ct;
 		const menu = new Menu();
-		menu.addItem((item) => item.setTitle('Rename task').setIcon('pencil').onClick(rename));
-		menu.addItem((item) =>
-			item
-				.setTitle('Delete task')
-				.setIcon('trash-2')
-				.setWarning(true)
-				.onClick(() => void this.deleteTask(file, task))
-		);
+		menu.addItem((item) => item.setTitle(task.repeat ? 'Rename this one' : 'Rename task').setIcon('pencil').onClick(rename));
+
+		// The day whose note the task is in, which after midnight is the next one.
+		const noteDate = ct.offset ? colDate.clone().add(1, 'day') : colDate.clone();
+		const key = noteDate.format('YYYY-MM-DD');
+		const rule = task.repeat?.rule ?? this.plugin.settings.repeats.find((r) => r.text === task.text.trim() && r.skip.includes(key));
+		menu.addSeparator();
+		if (rule) {
+			if (task.repeat) {
+				menu.addItem((item) => item.setTitle('Skip this one').setIcon('calendar-x').onClick(() => void this.skipRepeat(rule, key)));
+			}
+			menu.addItem((item) => item.setTitle('Stop repeating').setIcon('repeat').onClick(() => void this.stopRepeat(rule)));
+		} else {
+			const choices: [Every, string][] = [
+				['day', 'Repeat every day'],
+				['week', `Repeat every ${noteDate.format('dddd')}`],
+				['month', `Repeat every month on the ${noteDate.format('Do')}`],
+			];
+			for (const [every, title] of choices) {
+				menu.addItem((item) => item.setTitle(title).setIcon('repeat').onClick(() => void this.startRepeat(task, key, every)));
+			}
+		}
+
+		if (file && !task.repeat) {
+			menu.addSeparator();
+			menu.addItem((item) =>
+				item
+					.setTitle('Delete task')
+					.setIcon('trash-2')
+					.setWarning(true)
+					.onClick(() => void this.deleteTask(file, task))
+			);
+		}
 		return menu;
+	}
+
+	// ---------- Repeats ----------
+
+	// The task itself stays an ordinary line; the repeat takes over from the next time on.
+	async startRepeat(task: PlannerTask, key: string, every: Every): Promise<void> {
+		const text = task.text.trim();
+		if (!text) return;
+		this.plugin.settings.repeats.push({
+			id: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
+			text, start: task.start, end: task.end, every, from: key, skip: [key],
+		});
+		await this.plugin.saveSettings();
+		this.plugin.refreshViews();
+	}
+
+	async skipRepeat(rule: Repeat, key: string): Promise<void> {
+		if (!rule.skip.includes(key)) rule.skip.push(key);
+		await this.plugin.saveSettings();
+		this.plugin.refreshViews();
+	}
+
+	async stopRepeat(rule: Repeat): Promise<void> {
+		const s = this.plugin.settings;
+		s.repeats = s.repeats.filter((r) => r.id !== rule.id);
+		await this.plugin.saveSettings();
+		this.plugin.refreshViews();
+		new Notice(`“${rule.text}” no longer repeats. Ones already in your notes stay.`);
+	}
+
+	// Turns one day of a repeat into an ordinary line in that day's note, with
+	// whatever was changed about it. `date` is given when it moves to another note.
+	async writeRepeat(
+		task: PlannerTask,
+		change: { start?: string; end?: string; text?: string; checked?: boolean },
+		date?: Moment
+	): Promise<void> {
+		if (!task.repeat) return;
+		const { rule, date: key } = task.repeat;
+		// Marked before the note is touched, so a second click can't write it twice.
+		if (rule.skip.includes(key)) return;
+		rule.skip.push(key);
+		const { plannerHeading, newNoteFolder: folder } = this.plugin.settings;
+		try {
+			const target = date ?? this.dayOf(key);
+			const file = await ensureNoteWithHeading(this.app, target, plannerHeading, folder);
+			const lines = (await this.app.vault.read(file)).split('\n');
+			const line = `- [${change.checked ? 'x' : ' '}] ${change.start ?? task.start} - ${change.end ?? task.end} ${change.text ?? task.text}`;
+			lines.splice(findInsertionIndex(lines, plannerHeading), 0, line);
+			await this.app.vault.modify(file, lines.join('\n'));
+		} catch (e) {
+			rule.skip = rule.skip.filter((d) => d !== key);
+			new Notice(`Horae: could not save to the day's note: ${e}`);
+			void this.render();
+			return;
+		}
+		await this.plugin.saveSettings();
+		this.plugin.refreshViews();
+	}
+
+	dayOf(key: string): Moment {
+		return (obsidianMoment as unknown as (input: string, format: string) => Moment)(key, 'YYYY-MM-DD');
 	}
 
 	// Swaps the task's name for a text field. Enter or clicking away saves,
 	// Escape cancels, and an empty name keeps the old one.
-	beginRenameTask(block: HTMLElement, label: HTMLElement, file: TFile, task: PlannerTask): void {
+	beginRenameTask(block: HTMLElement, label: HTMLElement, ct: ColumnTask): void {
+		const { file, task } = ct;
 		const textEl = label.querySelector('.dp-task-text');
 		if (!textEl || block.hasClass('dp-task-editing')) return;
 		this.editingInline = true;
@@ -1097,7 +1203,9 @@ class HoraeView extends ItemView {
 			if (settled) return;
 			settled = true;
 			const name = input.value.trim();
-			if (save && name && name !== task.text) {
+			if (save && name && name !== task.text && task.repeat) {
+				await this.writeRepeat(task, { text: name });
+			} else if (save && name && name !== task.text && file) {
 				const lines = (await this.app.vault.read(file)).split('\n');
 				if (lines[task.line] === task.raw) {
 					lines[task.line] = `${task.indent}- [${task.checked ? 'x' : ' '}] ${task.start} - ${task.end} ${name}`;
@@ -1154,6 +1262,7 @@ class HoraeView extends ItemView {
 		const newStart = noteTime(startMin - shift);
 		const newEnd = noteTime(endMin - shift);
 		const targetDate = afterMidnight ? colDate.clone().add(1, 'day') : colDate;
+		if (task.repeat || !file) return this.writeRepeat(task, { start: newStart, end: newEnd }, targetDate);
 		const sameNote = (ct.offset === DAY_MIN) === afterMidnight;
 		if (sameNote) return this.commitTaskEdit(file, task, newStart, newEnd, task.checked);
 
@@ -1275,6 +1384,7 @@ export default class HoraePlugin extends Plugin implements HoraePluginInterface 
 		s.colorRules = Array.isArray(raw.colorRules)
 			? (raw.colorRules as ColorRule[]).filter((r) => r && typeof r.match === 'string' && typeof r.color === 'string')
 			: [];
+		s.repeats = cleanRepeats(raw.repeats);
 		// Drop the old checklist fields and the removed quick-add settings.
 		const loose = this.settings as unknown as Record<string, unknown>;
 		for (const k of ['checklistDate', 'checklistDone', 'aiModel', 'aiUrl']) delete loose[k];
@@ -1447,6 +1557,59 @@ class HoraeSettingTab extends PluginSettingTab {
 						st.colorRules.push({ match: '', color: PALETTE[st.colorRules.length % PALETTE.length] });
 						void this.plugin.saveSettings().then(() => this.redraw());
 					},
+				},
+			},
+			{
+				type: 'group',
+				heading: 'Repeating tasks',
+				items: [
+					{
+						name: 'Repeats',
+						desc: 'To add one, right-click a task in the week view (or hold it on a phone) and choose how often it repeats. Changes here apply to every time it isn\'t in a note yet.',
+						aliases: ['repeat', 'recurring', 'weekly', 'monthly'],
+					},
+				],
+			},
+			{
+				type: 'list',
+				emptyState: 'Nothing repeats yet.',
+				items: st.repeats.map((rule) => ({
+					name: '',
+					searchable: false,
+					render: (setting: Setting) => {
+						setting.addText((text) =>
+							text.setValue(rule.text).onChange(async (value) => {
+								if (!value.trim()) return;
+								rule.text = value.trim();
+								await saveAndRefresh();
+							})
+						);
+						for (const edge of ['start', 'end'] as const) {
+							setting.addText((text) => {
+								text.inputEl.type = 'time';
+								text.inputEl.setAttr('aria-label', edge === 'start' ? 'Starts at' : 'Ends at');
+								const padded = rule[edge].padStart(5, '0');
+								text.setValue(padded === '24:00' ? '00:00' : padded).onChange(async (value) => {
+									if (!/^\d{2}:\d{2}$/.test(value)) return;
+									rule[edge] = value;
+									await saveAndRefresh();
+								});
+							});
+						}
+						setting.addDropdown((dropdown) =>
+							dropdown
+								.addOptions({ day: 'Every day', week: 'Every week', month: 'Every month' })
+								.setValue(rule.every)
+								.onChange(async (value) => {
+									rule.every = value as Every;
+									await saveAndRefresh();
+								})
+						);
+					},
+				})),
+				onDelete: (index) => {
+					st.repeats.splice(index, 1);
+					void saveAndRefresh().then(() => this.redraw());
 				},
 			},
 		];

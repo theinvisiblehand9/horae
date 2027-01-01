@@ -77,6 +77,38 @@ function renderDefinitions(containerEl, items) {
   }
 }
 
+// src/repeats.ts
+var DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+var TIME_RE = /^\d{1,2}:\d{2}$/;
+var DAY_MS = 864e5;
+function utc(key) {
+  const m = key.match(DATE_RE);
+  if (!m)
+    return null;
+  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  return d.toISOString().slice(0, 10) === key ? d : null;
+}
+function occursOn(rule, key) {
+  const from = utc(rule.from);
+  const day = utc(key);
+  if (!from || !day || day < from || rule.skip.includes(key))
+    return false;
+  if (rule.every === "day")
+    return true;
+  if (rule.every === "week")
+    return (day.getTime() - from.getTime()) / DAY_MS % 7 === 0;
+  const last = new Date(Date.UTC(day.getUTCFullYear(), day.getUTCMonth() + 1, 0)).getUTCDate();
+  return day.getUTCDate() === Math.min(from.getUTCDate(), last);
+}
+function cleanRepeats(raw) {
+  if (!Array.isArray(raw))
+    return [];
+  return raw.filter((r) => !!r && typeof r.id === "string" && typeof r.text === "string" && r.text.trim() !== "" && typeof r.start === "string" && TIME_RE.test(r.start) && typeof r.end === "string" && TIME_RE.test(r.end) && (r.every === "day" || r.every === "week" || r.every === "month") && typeof r.from === "string" && utc(r.from) !== null).map((r) => ({
+    ...r,
+    skip: Array.isArray(r.skip) ? r.skip.filter((d) => typeof d === "string") : []
+  }));
+}
+
 // src/main.ts
 var moment = import_obsidian2.moment;
 var VIEW_TYPE = "horae-view";
@@ -94,7 +126,8 @@ var DEFAULT_SETTINGS = {
   defaultDurationMinutes: 30,
   colorRules: [],
   checklist: [],
-  checklistLog: {}
+  checklistLog: {},
+  repeats: []
 };
 function timeToMinutes(t) {
   const [h, m] = t.split(":").map(Number);
@@ -146,14 +179,12 @@ function columnTasks(day, next, startHour, endHour, snapMinutes) {
     return { file, task, offset, start, end };
   };
   const out = [];
-  if (day.file) {
-    for (const t of day.tasks) {
-      if (overflow && timeToMinutes(t.start) < overflow)
-        continue;
-      out.push(place(day.file, t, 0));
-    }
+  for (const t of day.tasks) {
+    if (overflow && timeToMinutes(t.start) < overflow)
+      continue;
+    out.push(place(day.file, t, 0));
   }
-  if (overflow && next.file) {
+  if (overflow) {
     for (const t of next.tasks)
       if (timeToMinutes(t.start) < overflow)
         out.push(place(next.file, t, DAY_MIN));
@@ -234,12 +265,24 @@ async function createNoteFileForDate(app, date, plannerHeading, folderSetting) {
 
 `);
 }
-async function loadDay(app, date, heading) {
+async function loadDay(app, date, heading, repeats) {
   const file = findNoteFileForDate(app, date);
-  if (!file)
-    return { file: null, tasks: [] };
-  const content = await app.vault.read(file);
-  const { tasks } = parsePlannerTasks(content, heading);
+  const tasks = file ? parsePlannerTasks(await app.vault.read(file), heading).tasks : [];
+  const key = date.format("YYYY-MM-DD");
+  const due = repeats.filter((rule) => occursOn(rule, key) && // Already written in the note by hand: show that one only.
+  !tasks.some((t) => t.text.trim() === rule.text && timeToMinutes(t.start) === timeToMinutes(rule.start)));
+  for (const rule of due) {
+    tasks.push({
+      line: -1,
+      indent: "",
+      checked: false,
+      start: rule.start,
+      end: rule.end,
+      text: rule.text,
+      raw: "",
+      repeat: { rule, date: key }
+    });
+  }
   return { file, tasks };
 }
 async function ensureNoteWithHeading(app, date, heading, folderSetting) {
@@ -436,7 +479,7 @@ var HoraeView = class extends import_obsidian2.ItemView {
     const weekStart = this.targetDate.clone().startOf("isoWeek");
     const days = Array.from({ length: 7 }, (_, i) => weekStart.clone().add(i, "days"));
     const notes = await Promise.all(
-      Array.from({ length: 8 }, (_, i) => loadDay(this.app, weekStart.clone().add(i, "days"), plannerHeading))
+      Array.from({ length: 8 }, (_, i) => loadDay(this.app, weekStart.clone().add(i, "days"), plannerHeading, this.plugin.settings.repeats))
     );
     if (token !== this.renderToken)
       return false;
@@ -486,7 +529,7 @@ var HoraeView = class extends import_obsidian2.ItemView {
     const daysNeeded = monthStart.clone().endOf("month").diff(gridStart, "days") + 1;
     const weeks = Math.ceil(daysNeeded / 7);
     const days = Array.from({ length: weeks * 7 }, (_, i) => gridStart.clone().add(i, "days"));
-    const loaded = await Promise.all(days.map((d) => loadDay(this.app, d, plannerHeading)));
+    const loaded = await Promise.all(days.map((d) => loadDay(this.app, d, plannerHeading, this.plugin.settings.repeats)));
     if (token !== this.renderToken)
       return false;
     const weekdayRow = body.createDiv({ cls: "dp-month-weekdays" });
@@ -780,7 +823,7 @@ var HoraeView = class extends import_obsidian2.ItemView {
   }
   renderTaskBlock(container, colDate, ct, boundMin, compact = false) {
     const { snapMinutes } = this.plugin.settings;
-    const { file, task } = ct;
+    const { task } = ct;
     const startMin = ct.start;
     const endMin = ct.end;
     const block = container.createDiv({ cls: compact ? "dp-task dp-task-compact" : "dp-task" });
@@ -795,14 +838,19 @@ var HoraeView = class extends import_obsidian2.ItemView {
     checkbox.checked = task.checked;
     checkbox.addEventListener("click", (evt) => {
       evt.stopPropagation();
-      void this.commitTaskEdit(file, task, task.start, task.end, checkbox.checked);
+      if (ct.file && !task.repeat)
+        void this.commitTaskEdit(ct.file, task, task.start, task.end, checkbox.checked);
+      else
+        void this.writeRepeat(task, { checked: checkbox.checked });
     });
     const label = block.createDiv({ cls: "dp-task-label" });
     if ((endMin - startMin) * PIXELS_PER_MINUTE < 40)
       block.addClass("dp-task-short");
     label.createSpan({ cls: "dp-task-time", text: `${noteTime(startMin)}\u2013${noteTime(endMin)}` });
+    if (task.repeat)
+      (0, import_obsidian2.setIcon)(block.createSpan({ cls: "dp-task-repeat", attr: { "aria-label": "Repeats" } }), "repeat");
     label.createSpan({ cls: "dp-task-text", text: task.text });
-    const rename = () => this.beginRenameTask(block, label, file, task);
+    const rename = () => this.beginRenameTask(block, label, ct);
     const topHandle = (endMin - startMin) * PIXELS_PER_MINUTE >= 40 ? block.createDiv({ cls: "dp-resize-handle dp-resize-handle-top", attr: { "aria-hidden": "true" } }) : null;
     const resizeHandle = block.createDiv({ cls: "dp-resize-handle", attr: { "aria-hidden": "true" } });
     let longPressShownAt = 0;
@@ -811,7 +859,7 @@ var HoraeView = class extends import_obsidian2.ItemView {
       evt.stopPropagation();
       if (Date.now() - longPressShownAt < 1e3)
         return;
-      this.taskMenu(file, task, rename).showAtMouseEvent(evt);
+      this.taskMenu(ct, colDate, rename).showAtMouseEvent(evt);
     });
     block.addEventListener("dblclick", (evt) => {
       if (evt.target === checkbox || block.hasClass("dp-task-editing"))
@@ -849,7 +897,7 @@ var HoraeView = class extends import_obsidian2.ItemView {
           block.style.top = `${(origStart - boundMin.min) * PIXELS_PER_MINUTE}px`;
           longPressShownAt = Date.now();
           (_a = navigator.vibrate) == null ? void 0 : _a.call(navigator, 10);
-          this.taskMenu(file, task, rename).showAtPosition({ x: startX, y: startY });
+          this.taskMenu(ct, colDate, rename).showAtPosition({ x: startX, y: startY });
         }, LONG_PRESS_MS);
       }
       const cancelPress = () => {
@@ -927,17 +975,103 @@ var HoraeView = class extends import_obsidian2.ItemView {
     }
   }
   // The menu a task opens on right-click or long press.
-  taskMenu(file, task, rename) {
+  taskMenu(ct, colDate, rename) {
+    var _a, _b;
+    const { file, task } = ct;
     const menu = new import_obsidian2.Menu();
-    menu.addItem((item) => item.setTitle("Rename task").setIcon("pencil").onClick(rename));
-    menu.addItem(
-      (item) => item.setTitle("Delete task").setIcon("trash-2").setWarning(true).onClick(() => void this.deleteTask(file, task))
-    );
+    menu.addItem((item) => item.setTitle(task.repeat ? "Rename this one" : "Rename task").setIcon("pencil").onClick(rename));
+    const noteDate = ct.offset ? colDate.clone().add(1, "day") : colDate.clone();
+    const key = noteDate.format("YYYY-MM-DD");
+    const rule = (_b = (_a = task.repeat) == null ? void 0 : _a.rule) != null ? _b : this.plugin.settings.repeats.find((r) => r.text === task.text.trim() && r.skip.includes(key));
+    menu.addSeparator();
+    if (rule) {
+      if (task.repeat) {
+        menu.addItem((item) => item.setTitle("Skip this one").setIcon("calendar-x").onClick(() => void this.skipRepeat(rule, key)));
+      }
+      menu.addItem((item) => item.setTitle("Stop repeating").setIcon("repeat").onClick(() => void this.stopRepeat(rule)));
+    } else {
+      const choices = [
+        ["day", "Repeat every day"],
+        ["week", `Repeat every ${noteDate.format("dddd")}`],
+        ["month", `Repeat every month on the ${noteDate.format("Do")}`]
+      ];
+      for (const [every, title] of choices) {
+        menu.addItem((item) => item.setTitle(title).setIcon("repeat").onClick(() => void this.startRepeat(task, key, every)));
+      }
+    }
+    if (file && !task.repeat) {
+      menu.addSeparator();
+      menu.addItem(
+        (item) => item.setTitle("Delete task").setIcon("trash-2").setWarning(true).onClick(() => void this.deleteTask(file, task))
+      );
+    }
     return menu;
+  }
+  // ---------- Repeats ----------
+  // The task itself stays an ordinary line; the repeat takes over from the next time on.
+  async startRepeat(task, key, every) {
+    const text = task.text.trim();
+    if (!text)
+      return;
+    this.plugin.settings.repeats.push({
+      id: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
+      text,
+      start: task.start,
+      end: task.end,
+      every,
+      from: key,
+      skip: [key]
+    });
+    await this.plugin.saveSettings();
+    this.plugin.refreshViews();
+  }
+  async skipRepeat(rule, key) {
+    if (!rule.skip.includes(key))
+      rule.skip.push(key);
+    await this.plugin.saveSettings();
+    this.plugin.refreshViews();
+  }
+  async stopRepeat(rule) {
+    const s = this.plugin.settings;
+    s.repeats = s.repeats.filter((r) => r.id !== rule.id);
+    await this.plugin.saveSettings();
+    this.plugin.refreshViews();
+    new import_obsidian2.Notice(`\u201C${rule.text}\u201D no longer repeats. Ones already in your notes stay.`);
+  }
+  // Turns one day of a repeat into an ordinary line in that day's note, with
+  // whatever was changed about it. `date` is given when it moves to another note.
+  async writeRepeat(task, change, date) {
+    var _a, _b, _c;
+    if (!task.repeat)
+      return;
+    const { rule, date: key } = task.repeat;
+    if (rule.skip.includes(key))
+      return;
+    rule.skip.push(key);
+    const { plannerHeading, newNoteFolder: folder } = this.plugin.settings;
+    try {
+      const target = date != null ? date : this.dayOf(key);
+      const file = await ensureNoteWithHeading(this.app, target, plannerHeading, folder);
+      const lines = (await this.app.vault.read(file)).split("\n");
+      const line = `- [${change.checked ? "x" : " "}] ${(_a = change.start) != null ? _a : task.start} - ${(_b = change.end) != null ? _b : task.end} ${(_c = change.text) != null ? _c : task.text}`;
+      lines.splice(findInsertionIndex(lines, plannerHeading), 0, line);
+      await this.app.vault.modify(file, lines.join("\n"));
+    } catch (e) {
+      rule.skip = rule.skip.filter((d) => d !== key);
+      new import_obsidian2.Notice(`Horae: could not save to the day's note: ${e}`);
+      void this.render();
+      return;
+    }
+    await this.plugin.saveSettings();
+    this.plugin.refreshViews();
+  }
+  dayOf(key) {
+    return (0, import_obsidian2.moment)(key, "YYYY-MM-DD");
   }
   // Swaps the task's name for a text field. Enter or clicking away saves,
   // Escape cancels, and an empty name keeps the old one.
-  beginRenameTask(block, label, file, task) {
+  beginRenameTask(block, label, ct) {
+    const { file, task } = ct;
     const textEl = label.querySelector(".dp-task-text");
     if (!textEl || block.hasClass("dp-task-editing"))
       return;
@@ -951,7 +1085,9 @@ var HoraeView = class extends import_obsidian2.ItemView {
         return;
       settled = true;
       const name = input.value.trim();
-      if (save && name && name !== task.text) {
+      if (save && name && name !== task.text && task.repeat) {
+        await this.writeRepeat(task, { text: name });
+      } else if (save && name && name !== task.text && file) {
         const lines = (await this.app.vault.read(file)).split("\n");
         if (lines[task.line] === task.raw) {
           lines[task.line] = `${task.indent}- [${task.checked ? "x" : " "}] ${task.start} - ${task.end} ${name}`;
@@ -1005,6 +1141,8 @@ var HoraeView = class extends import_obsidian2.ItemView {
     const newStart = noteTime(startMin - shift);
     const newEnd = noteTime(endMin - shift);
     const targetDate = afterMidnight ? colDate.clone().add(1, "day") : colDate;
+    if (task.repeat || !file)
+      return this.writeRepeat(task, { start: newStart, end: newEnd }, targetDate);
     const sameNote = ct.offset === DAY_MIN === afterMidnight;
     if (sameNote)
       return this.commitTaskEdit(file, task, newStart, newEnd, task.checked);
@@ -1111,6 +1249,7 @@ var HoraePlugin = class extends import_obsidian2.Plugin {
     if (typeof s.newNoteFolder !== "string")
       s.newNoteFolder = "";
     s.colorRules = Array.isArray(raw.colorRules) ? raw.colorRules.filter((r) => r && typeof r.match === "string" && typeof r.color === "string") : [];
+    s.repeats = cleanRepeats(raw.repeats);
     const loose = this.settings;
     for (const k of ["checklistDate", "checklistDone", "aiModel", "aiUrl"])
       delete loose[k];
@@ -1257,6 +1396,58 @@ var HoraeSettingTab = class extends import_obsidian2.PluginSettingTab {
             st.colorRules.push({ match: "", color: PALETTE[st.colorRules.length % PALETTE.length] });
             void this.plugin.saveSettings().then(() => this.redraw());
           }
+        }
+      },
+      {
+        type: "group",
+        heading: "Repeating tasks",
+        items: [
+          {
+            name: "Repeats",
+            desc: "To add one, right-click a task in the week view (or hold it on a phone) and choose how often it repeats. Changes here apply to every time it isn't in a note yet.",
+            aliases: ["repeat", "recurring", "weekly", "monthly"]
+          }
+        ]
+      },
+      {
+        type: "list",
+        emptyState: "Nothing repeats yet.",
+        items: st.repeats.map((rule) => ({
+          name: "",
+          searchable: false,
+          render: (setting) => {
+            setting.addText(
+              (text) => text.setValue(rule.text).onChange(async (value) => {
+                if (!value.trim())
+                  return;
+                rule.text = value.trim();
+                await saveAndRefresh();
+              })
+            );
+            for (const edge of ["start", "end"]) {
+              setting.addText((text) => {
+                text.inputEl.type = "time";
+                text.inputEl.setAttr("aria-label", edge === "start" ? "Starts at" : "Ends at");
+                const padded = rule[edge].padStart(5, "0");
+                text.setValue(padded === "24:00" ? "00:00" : padded).onChange(async (value) => {
+                  if (!/^\d{2}:\d{2}$/.test(value))
+                    return;
+                  rule[edge] = value;
+                  await saveAndRefresh();
+                });
+              });
+            }
+            setting.addDropdown(
+              (dropdown) => dropdown.addOptions({ day: "Every day", week: "Every week", month: "Every month" }).setValue(rule.every).onChange(async (value) => {
+                rule.every = value;
+                await saveAndRefresh();
+              })
+            );
+          }
+        })),
+        onDelete: (index) => {
+          st.repeats.splice(index, 1);
+          void saveAndRefresh().then(() => this.redraw());
         }
       }
     ];
